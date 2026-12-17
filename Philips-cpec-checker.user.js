@@ -599,8 +599,9 @@ if (!url) return { ok: false, why: 'карточка не найдена — в�
 if (onStep) onStep('Читаю характеристики…');
 const page = await getPage(url, true, BRAND_CFG[brand].waitSel);
 if (!page.html) return { ok: false, why: 'страница не загрузилась', url };
-const allowedHost = BRAND_CFG[brand].host.replace(/^www\\./, '');
-try { const actualHost = new URL(page.url || url).hostname.replace(/^www\\./, ''); if (actualHost !== allowedHost && !actualHost.endsWith('.' + allowedHost)) return { ok: false, why: 'ссылка ведёт не на официальный сайт выбранного бренда', url }; } catch (e) { return { ok: false, why: 'некорректная ссылка на официальную карточку', url }; }
+const allowedHosts = [BRAND_CFG[brand].host.replace(/^www\\./, '')];
+if (brand === 'philips') allowedHosts.push('philips.com');
+try { const actualHost = new URL(page.url || url).hostname.replace(/^www\\./, ''); if (!allowedHosts.some(h => actualHost === h || actualHost.endsWith('.' + h))) return { ok: false, why: 'ссылка ведёт не на официальный сайт выбранного бренда', url }; } catch (e) { return { ok: false, why: 'некорректная ссылка на официальную карточку', url }; }
 const specs = await extractSpecs(brand, page, url);
 if (model) { const modelCore = model.toLowerCase().replace(/[^a-z0-9]/g, ''); const pageHay = (decodeUrls(page.html) + ' ' + (page.url || url)).toLowerCase().replace(/[^a-z0-9]/g, ''); if (modelCore.length >= 6 && !pageHay.includes(modelCore)) return { ok: false, why: 'модель на официальной странице не совпадает с моделью товара', url }; }
 if (Object.keys(specs).length < 4) return { ok: false, why: 'характеристики не распознаны (' + Object.keys(specs).length + ')', url };
