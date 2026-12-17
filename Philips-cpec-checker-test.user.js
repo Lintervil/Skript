@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.4.6
+// @version      3.4.7
 // @description  v3.4.1: диагностические фрагменты Next.js Flight логируются независимо от числа найденных полей; v3.4.0: добавлен разбор HTML/текста, сериализованного в Next.js Flight, и диагностические фрагменты; v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -42,7 +42,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const VER = '3.4.6';
+const VER = '3.4.7';
 const FETCH_MS = 22000, OVERALL_MS = 200000, CACHE_TTL = 12 * 3600 * 1000;
 const READER = u => 'https://r.jina.ai/' + u;
 const RELAYS = [
@@ -442,8 +442,9 @@ let value = rows[m[1].toLowerCase()];
 if (value === undefined) return ref;
 if (m[2]) for (const part of m[2].split(':')) {
 if (value == null) return undefined;
-if (Array.isArray(value) && /^\d+$/.test(part)) value = value[Number(part)];
-else value = value[part];
+      if (part === 'props' && Array.isArray(value) && value[0] === '$') value = value[3];
+      else if (Array.isArray(value) && /^\d+$/.test(part)) value = value[Number(part)];
+      else value = value[part];
 }
 if (typeof value === 'string' && value[0] === '$') return philipsFlightResolve(value, rows, depth + 1);
 return value;
@@ -498,7 +499,7 @@ try { payload = JSON.parse('"' + m[1] + '"'); } catch (e) { continue; }
 chunks++; decodedBytes += payload.length; flightPayloads.push(payload);
 const before = Object.keys(into).length;
 // Parse Flight row boundaries before decoding the outer string: decoded row values may contain real newlines.
-m[1].split(/(?<!\\\\)\\\\n/).forEach(encodedLine => {
+      m[1].split(/(?<!\\)\\n/).forEach(encodedLine => {
 const rm = /^([0-9a-f]+):(.*)$/i.exec(encodedLine);
 if (!rm) return;
 try {
