@@ -558,6 +558,19 @@ const path = decodeURIComponent(u.pathname || '').toLowerCase();
 return /^\/c-p\//.test(path) && path.replace(/[^a-z0-9]/g, '').includes(philipsBaseModel(model));
 } catch (e) { return false; }
 }
+function philipsHtmlIdentifiesModel(html, model) {
+const base = philipsBaseModel(model);
+if (!base) return false;
+const t = String(html || '');
+const parts = [];
+const title = t.match(/<title\\b[^>]*>([\\s\\S]*?)<\\/title>/i);
+if (title) parts.push(title[1]);
+const h1 = t.match(/<h1\\b[^>]*>([\\s\\S]*?)<\\/h1>/i);
+if (h1) parts.push(h1[1]);
+const og = t.match(/<meta\\b[^>]*property=["']og:title["'][^>]*content=["']([^"']+)/i);
+if (og) parts.push(og[1]);
+return parts.join(' ').toLowerCase().replace(/&amp;/g, '&').replace(/[^a-z0-9]/g, '').includes(base);
+}
 function philipsCanonical(html) {
 const t = String(html || '');
 const m = t.match(/<link\b[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)/i) ||
@@ -703,7 +716,7 @@ async function loadOfficial(brand, model, manualUrl, onStep) {
 if (!brand || !BRAND_CFG[brand]) return { ok: false, why: 'не удалось надёжно определить бренд' };
 if (!manualUrl && (!model || clean(model).length < 5)) return { ok: false, why: 'модель не определена — поиск остановлен, чтобы не выбрать чужой телевизор' };
 const ck = 'off:' + brand + ':' + (manualUrl || model);
-const hit = cGet(ck); if (hit) return hit;
+const hit = cGet(ck); if (hit && (brand !== 'philips' || philipsProductUrl(hit.url, model))) return hit;
 let url = manualUrl;
 if (!url) url = await findCard(brand, model, onStep);
 if (!url) return { ok: false, why: 'карточка не найдена — вставьте ссылку вручную' };
