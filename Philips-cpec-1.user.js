@@ -1,17 +1,28 @@
 // ==UserScript==
 // @name         Philips CPEC Parser 1 — диагностический парсер
 // @namespace    https://asko-russia.ru/
-// @version      0.4.0
+// @version      0.5.0
 // @description  Отдельный тестовый сборщик характеристик Philips и карточки нашего сайта.
 // @match        *://*/*
+// @connect      www.philips.co.uk
+// @connect      philips.co.uk
+// @connect      www.philips.com
+// @connect      philips.com
+// @connect      r.jina.ai
+// @connect      api.allorigins.win
+// @connect      corsproxy.io
+// @connect      api.codetabs.com
+// @connect      html.duckduckgo.com
+// @connect      www.bing.com
 // @grant        GM_setClipboard
+// @grant        GM_xmlhttpRequest
 // @run-at       document-idle
 // ==/UserScript==
 
 (function () {
   'use strict';
 
-  const VERSION = '0.4.0';
+  const VERSION = '0.5.0';
 
   function clean(value) {
     return String(value == null ? '' : value)
@@ -212,6 +223,181 @@
     };
   }
 
+  const READER = url => 'https://r.jina.ai/' + url;
+  const RELAYS = [
+    url => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(url),
+    url => 'https://corsproxy.io/?' + encodeURIComponent(url),
+    url => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(url)
+  ];
+  const networkLog = [];
+  function netLog(stage, details = {}) {
+    const item = { time: new Date().toISOString(), stage, ...details };
+    networkLog.push(item);
+    console.info('[Philips CPEC Parser 1][' + stage + ']', details);
+  }
+  function gmFetch(url, timeout = 25000, headers = {}) {
+    return new Promise(resolve => {
+      let finished = false;
+      const done = value => { if (!finished) { finished = true; resolve(value); } };
+      try {
+        GM_xmlhttpRequest({
+          method: 'GET', url, timeout,
+          headers: Object.assign({ Accept: 'text/html,text/plain,*/*;q=0.8', 'Accept-Language': 'en-GB,en;q=0.9,ru;q=0.7' }, headers),
+          onload: response => done({ status: response.status, text: response.responseText || '', finalUrl: response.finalUrl || url }),
+          onerror: error => done({ status: 0, text: '', error: String(error && error.error || 'network-error'), finalUrl: url }),
+          ontimeout: () => done({ status: -1, text: '', error: 'timeout', finalUrl: url })
+        });
+      } catch (error) { done({ status: 0, text: '', error: String(error), finalUrl: url }); }
+      setTimeout(() => done({ status: -1, text: '', error: 'timeout-guard', finalUrl: url }), timeout + 2000);
+    });
+  }
+  function modelBase(model) {
+    return String(model || '').trim().replace(/\/(?:12|10|11|13|16)$/i, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+  }
+  function canonicalFromHtml(html) {
+    const source = String(html || '');
+    const match = source.match(/<link\b[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)/i) ||
+      source.match(/<meta\b[^>]*property=["']og:url["'][^>]*content=["']([^"']+)/i);
+    return match ? match[1].replace(/&amp;/g, '&') : '';
+  }
+  function htmlHasModel(html, model) {
+    const base = modelBase(model);
+    const source = String(html || '');
+    const title = (source.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i) || [,''])[1];
+    const h1 = (source.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i) || [,''])[1];
+    const og = (source.match(/<meta\b[^>]*property=["']og:title["'][^>]*content=["']([^"']+)/i) || [,''])[1];
+    return !!base && (title + ' ' + h1 + ' ' + og).toLowerCase().replace(/[^a-z0-9]/g, '').includes(base);
+  }
+  function officialProductUrl(url, model) {
+    try {
+      const parsed = new URL(url);
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+      const path = decodeURIComponent(parsed.pathname).toLowerCase();
+      return ['philips.co.uk', 'philips.com'].includes(host) &&
+        /^\/c-p\//.test(path) && path.replace(/[^a-z0-9]/g, '').includes(modelBase(model));
+    } catch (_) { return false; }
+  }
+  function productLinks(html, model) {
+    const decoded = String(html || '').replace(/&amp;/g, '&').replace(/%2f/gi, '/').replace(/%3a/gi, ':');
+    const matches = decoded.match(/https?:\/\/(?:www\.)?philips\.(?:co\.uk|com)\/[^\s"'<>)]*|(?:https?:)?\/\/(?:www\.)?philips\.(?:co\.uk|com)\/[^\s"'<>)]*|\/c-p\/[A-Za-z0-9_./%-]+/gi) || [];
+    const out = [];
+    matches.forEach(raw => {
+      let url = raw.replace(/[),;]+$/g, '');
+      if (url.startsWith('//')) url = 'https:' + url;
+      if (url.startsWith('/')) url = 'https://www.philips.co.uk' + url;
+      try { url = new URL(url).href; } catch (_) { return; }
+      if (officialProductUrl(url, model) && !out.includes(url)) out.push(url);
+    });
+    return out;
+  }
+  async function fetchOfficial(url, waitSelector = '') {
+    const attempts = [{ url, via: 'direct', timeout: 18000 }];
+    RELAYS.forEach((relay, i) => attempts.push({ url: relay(url), via: 'relay' + (i + 1), timeout: 26000 }));
+    attempts.push({ url: READER(url), via: 'reader', timeout: 55000, headers: {
+      'X-Return-Format': 'html', 'X-Timeout': '28',
+      ...(waitSelector ? { 'X-Wait-For-Selector': waitSelector } : {})
+    }});
+    for (const attempt of attempts) {
+      netLog('request-start', { via: attempt.via, url: attempt.url });
+      const response = await gmFetch(attempt.url, attempt.timeout, attempt.headers || {});
+      netLog('request-finish', { via: attempt.via, requestedUrl: attempt.url, status: response.status,
+        bytes: response.text.length, finalUrl: response.finalUrl, error: response.error || '' });
+      if (response.status === 200 && response.text.length > 400) {
+        return { html: response.text, url: response.finalUrl || url, via: attempt.via, requestedUrl: url };
+      }
+    }
+    return null;
+  }
+  async function findOfficialPhilips(model) {
+    const candidates = [];
+    const variants = [...new Set([model, model.replace(/\//g, '_'), model.replace(/\//g, '_') + '_12'])];
+    variants.forEach(value => {
+      candidates.push('https://www.philips.co.uk/c-p/' + value + '/');
+      candidates.push('https://www.philips.co.uk/c-p/' + value.toLowerCase() + '/');
+      candidates.push('https://www.philips.co.uk/c-p/' + value + '_12/');
+      candidates.push('https://www.philips.com/c-p/' + value + '/');
+      candidates.push('https://www.philips.com/c-p/' + value + '_12/');
+    });
+    for (const url of [...new Set(candidates)]) {
+      netLog('candidate-check', { url });
+      const page = await fetchOfficial(url, '[data-testid^="specification-section-item"]');
+      if (!page) continue;
+      const canonical = canonicalFromHtml(page.html);
+      const matched = officialProductUrl(canonical || page.url, model) || htmlHasModel(page.html, model);
+      netLog('candidate-verify', { url, via: page.via, finalUrl: page.url, canonical, modelMatched: matched,
+        hasSpecMarkers: /specification-section-item|specification-sections/i.test(page.html) });
+      if (matched && (/\/c-p\//i.test(canonical || page.url) || /\/c-p\//i.test(page.html))) {
+        return { ...page, canonical, modelMatched: true };
+      }
+    }
+    const queries = [model, modelBase(model), modelBase(model) + ' Philips TV', 'site:philips.co.uk/c-p/ ' + model, 'site:philips.com/c-p/ ' + model];
+    for (const query of queries) {
+      const searchUrls = [
+        'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(query),
+        'https://www.bing.com/search?q=' + encodeURIComponent(query),
+        'https://www.philips.co.uk/c-w/search?q=' + encodeURIComponent(query)
+      ];
+      for (const searchUrl of searchUrls) {
+        netLog('search-start', { query, url: searchUrl });
+        const page = await fetchOfficial(searchUrl);
+        if (!page) { netLog('search-empty', { query, url: searchUrl }); continue; }
+        const links = productLinks(page.html, model);
+        netLog('search-results', { query, via: page.via, finalUrl: page.url, productLinks: links });
+        for (const link of links) {
+          const product = await fetchOfficial(link, '[data-testid^="specification-section-item"]');
+          if (!product) continue;
+          const canonical = canonicalFromHtml(product.html);
+          const matched = officialProductUrl(canonical || product.url, model) || htmlHasModel(product.html, model);
+          netLog('product-verify', { link, via: product.via, finalUrl: product.url, canonical, modelMatched: matched,
+            hasSpecMarkers: /specification-section-item|specification-sections/i.test(product.html) });
+          if (matched) return { ...product, canonical, modelMatched: true };
+        }
+      }
+    }
+    return null;
+  }
+  async function loadOfficialPhilips(model) {
+    netLog('official-lookup-start', { model });
+    if (!model || modelBase(model).length < 5) {
+      netLog('official-lookup-abort', { reason: 'model-not-detected' });
+      return { records: [], outcome: 'model-not-detected' };
+    }
+    const page = await findOfficialPhilips(model);
+    if (!page) {
+      netLog('official-lookup-failed', { reason: 'no-verified-product-page' });
+      return { records: [], outcome: 'official-card-not-found' };
+    }
+    const officialDoc = new DOMParser().parseFromString(page.html, 'text/html');
+    const trace = {};
+    let records = parsePhilips(officialDoc, trace);
+    const initialCount = records.length;
+    netLog('official-html-parsed', { pageUrl: page.url, canonical: page.canonical, via: page.via,
+      title: officialDoc.title, htmlLength: page.html.length,
+      markerCount: officialDoc.querySelectorAll('[data-testid^="specification-section-item"]').length,
+      parsedCount: records.length, parseStages: trace.stats || {} });
+    if (records.length < 8 && page.via !== 'reader') {
+      netLog('reader-retry-start', { url: page.requestedUrl || page.url });
+      const reader = await gmFetch(READER(page.requestedUrl || page.url), 60000, {
+        'X-Return-Format': 'html', 'X-Timeout': '28', 'X-Wait-For-Selector': '[data-testid^="specification-section-item"]'
+      });
+      netLog('reader-retry-finish', { status: reader.status, bytes: reader.text.length,
+        finalUrl: reader.finalUrl, error: reader.error || '' });
+      if (reader.status === 200 && reader.text) {
+        const readerDoc = new DOMParser().parseFromString(reader.text, 'text/html');
+        const readerTrace = {};
+        const readerRecords = parsePhilips(readerDoc, readerTrace);
+        netLog('reader-html-parsed', { title: readerDoc.title, htmlLength: reader.text.length,
+          markerCount: readerDoc.querySelectorAll('[data-testid^="specification-section-item"]').length,
+          parsedCount: readerRecords.length, parseStages: readerTrace.stats || {} });
+        if (readerRecords.length > records.length) records = readerRecords;
+      }
+    }
+    netLog('official-lookup-complete', { outcome: records.length ? 'success' : 'page-found-but-no-specs',
+      officialUrl: page.canonical || page.url, via: page.via, initialCount, finalCount: records.length });
+    return { records, outcome: records.length ? 'success' : 'page-found-but-no-specs',
+      officialUrl: page.canonical || page.url, via: page.via, parseStages: trace.stats || {} };
+  }
+
   function showPanel(result) {
     const old = document.getElementById('philips-cpec-parser1-panel');
     if (old) old.remove();
@@ -277,35 +463,41 @@
 
   let result = buildResult(document, 0);
   window.PhilipsCpecParser1 = { buildResult, parseOurSite, parsePhilips, getDiagnostics, get result() { return result; } };
-  console.group('[Philips CPEC Parser 1] Подробная диагностика');
-  console.info('Итоговый результат:', result);
-  console.table(result.diagnostics.selectorCounts);
-  console.info('Этапы парсинга:', result.diagnostics.parseStages);
-  console.info('Примеры найденных DOM-элементов:', result.diagnostics.samples);
-  console.info('JSON с признаками характеристик:', result.diagnostics.jsonHints);
+  console.group('[Philips CPEC Parser 1] Страница магазина');
+  console.info('DOM магазина (только источник модели и наших характеристик):', result);
   console.groupEnd();
   showPanel(result);
 
-  // Philips часто дорисовывает спецификации после document-idle (React/hydration).
-  // Делаем ограниченные повторные проверки и обновляем панель только при изменении результата.
-  const retryDelays = [500, 1200, 2500, 4500, 7000];
-  retryDelays.forEach((delay, index) => {
-    setTimeout(() => {
-      const next = buildResult(document, index + 1);
-      const changed = next.counts.ourSite !== result.counts.ourSite ||
-        next.counts.philips !== result.counts.philips ||
-        next.diagnostics.status !== result.diagnostics.status;
-      result = next;
-      window.PhilipsCpecParser1.result = result;
-      if (changed || index === retryDelays.length - 1) {
-        console.group('[Philips CPEC Parser 1] Повторная проверка #' + (index + 1));
-        console.info('Итог:', result);
-        console.table(result.diagnostics.selectorCounts);
-        console.info('Этапы парсинга:', result.diagnostics.parseStages);
-        console.info('Примеры DOM:', result.diagnostics.samples);
-        console.groupEnd();
-        showPanel(result);
-      }
-    }, delay);
+  (async () => {
+    const model = result.model || ((result.title.match(/\b[0-9]{2,3}MLED[0-9A-Z/]*\b/i) || [])[0] || '');
+    result.model = model;
+    result.diagnostics.officialLookup = { status: 'started', model, logs: networkLog };
+    showPanel(result);
+    const official = await loadOfficialPhilips(model);
+    result.philips = { count: official.records.length, records: official.records, grouped: groupRecords(official.records) };
+    result.counts.philips = official.records.length;
+    result.counts.total = result.counts.ourSite + result.counts.philips;
+    result.records = result.ourSite.records.concat(official.records);
+    result.count = result.records.length;
+    result.grouped = groupRecords(result.records);
+    result.diagnostics.officialLookup = {
+      status: official.outcome, model, officialUrl: official.officialUrl || '',
+      via: official.via || '', parseStages: official.parseStages || {}, logs: networkLog.slice()
+    };
+    result.diagnostics.networkLog = networkLog.slice();
+    window.PhilipsCpecParser1.result = result;
+    console.group('[Philips CPEC Parser 1] Получение официальных характеристик');
+    console.info('Итог поиска:', result.diagnostics.officialLookup);
+    console.table(networkLog);
+    console.info('Итоговый JSON:', result);
+    console.groupEnd();
+    showPanel(result);
+  })().catch(error => {
+    netLog('fatal-error', { message: String(error && error.stack || error) });
+    result.diagnostics.officialLookup = { status: 'fatal-error', model: result.model, error: String(error), logs: networkLog.slice() };
+    result.diagnostics.networkLog = networkLog.slice();
+    window.PhilipsCpecParser1.result = result;
+    showPanel(result);
   });
+
 })();
