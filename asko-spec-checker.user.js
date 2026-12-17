@@ -963,7 +963,12 @@ const ourKey = (function () { for (const n of field.namesOurs) { const hit = Obj
 if (ourKey && usedNorm.has(normName(ourKey))) return;
 const oursVal = ourKey ? oursMap[ourKey] : null;
 if (oursVal == null) return;
-const offVal = getByNames(offMap, field.namesOff.concat(field.namesOurs));
+let offVal = getByNames(offMap, field.namesOff.concat(field.namesOurs));
+if (field.id === 'hob_center_power') {
+const centerPower = getByNames(offMap, ['Мощность центральной зоны']);
+const centerMaxPower = getByNames(offMap, ['Максимальная мощность центральной зоны']);
+if (centerPower != null && centerMaxPower != null) offVal = String(centerPower) + ' / ' + String(centerMaxPower);
+}
 const rowName = ourKey || field.namesOurs[0];
 const offNameHit = field.namesOff.concat(field.namesOurs).find(n => Object.keys(offMap).some(k => normName(k) === normName(n))) || field.namesOff[0] || '';
 const fmt = formatOfficialDisplay(field, offVal, offNameHit);
