@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips CPEC Parser 1 — диагностический парсер
 // @namespace    https://asko-russia.ru/
-// @version      0.5.0
+// @version      0.6.0
 // @description  Отдельный тестовый сборщик характеристик Philips и карточки нашего сайта.
 // @match        *://*/*
 // @connect      www.philips.co.uk
@@ -13,6 +13,7 @@
 // @connect      corsproxy.io
 // @connect      api.codetabs.com
 // @connect      html.duckduckgo.com
+// @connect      lite.duckduckgo.com
 // @connect      www.bing.com
 // @grant        GM_setClipboard
 // @grant        GM_xmlhttpRequest
@@ -22,7 +23,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.5.0';
+  const VERSION = '0.6.0';
 
   function clean(value) {
     return String(value == null ? '' : value)
@@ -291,69 +292,126 @@
     return out;
   }
   async function fetchOfficial(url, waitSelector = '') {
-    const attempts = [{ url, via: 'direct', timeout: 18000 }];
-    RELAYS.forEach((relay, i) => attempts.push({ url: relay(url), via: 'relay' + (i + 1), timeout: 26000 }));
+    // Транспорт повторяет основной Philips-cpec-checker: direct -> relays -> Jina Reader.
+    const attempts = [{ url, via: 'direct', timeout: 16000 }];
+    RELAYS.forEach((relay, i) => attempts.push({ url: relay(url), via: 'relay' + (i + 1), timeout: 28000 }));
     attempts.push({ url: READER(url), via: 'reader', timeout: 55000, headers: {
-      'X-Return-Format': 'html', 'X-Timeout': '28',
+      'X-Return-Format': 'html', 'X-Timeout': '25',
       ...(waitSelector ? { 'X-Wait-For-Selector': waitSelector } : {})
     }});
     for (const attempt of attempts) {
-      netLog('request-start', { via: attempt.via, url: attempt.url });
+      netLog('request-start', { via: attempt.via, url: attempt.url, sourceUrl: url });
       const response = await gmFetch(attempt.url, attempt.timeout, attempt.headers || {});
       netLog('request-finish', { via: attempt.via, requestedUrl: attempt.url, status: response.status,
         bytes: response.text.length, finalUrl: response.finalUrl, error: response.error || '' });
       if (response.status === 200 && response.text.length > 400) {
         return { html: response.text, url: response.finalUrl || url, via: attempt.via, requestedUrl: url };
       }
+      // Как в основном скрипте: подтверждённый 404 означает отсутствие точного URL.
+      if (response.status === 404) break;
     }
     return null;
   }
-  async function findOfficialPhilips(model) {
-    const candidates = [];
-    const variants = [...new Set([model, model.replace(/\//g, '_'), model.replace(/\//g, '_') + '_12'])];
-    variants.forEach(value => {
-      candidates.push('https://www.philips.co.uk/c-p/' + value + '/');
-      candidates.push('https://www.philips.co.uk/c-p/' + value.toLowerCase() + '/');
-      candidates.push('https://www.philips.co.uk/c-p/' + value + '_12/');
-      candidates.push('https://www.philips.com/c-p/' + value + '/');
-      candidates.push('https://www.philips.com/c-p/' + value + '_12/');
-    });
-    for (const url of [...new Set(candidates)]) {
-      netLog('candidate-check', { url });
-      const page = await fetchOfficial(url, '[data-testid^="specification-section-item"]');
-      if (!page) continue;
-      const canonical = canonicalFromHtml(page.html);
-      const matched = officialProductUrl(canonical || page.url, model) || htmlHasModel(page.html, model);
-      netLog('candidate-verify', { url, via: page.via, finalUrl: page.url, canonical, modelMatched: matched,
-        hasSpecMarkers: /specification-section-item|specification-sections/i.test(page.html) });
-      if (matched && (/\/c-p\//i.test(canonical || page.url) || /\/c-p\//i.test(page.html))) {
-        return { ...page, canonical, modelMatched: true };
+
+  async function verifyOfficialCandidate(candidate, model) {
+    if (!officialProductUrl(candidate, model)) return null;
+    netLog('candidate-check', { url: candidate });
+    const page = await fetchOfficial(candidate, '[data-testid^="specification-section-item"]');
+    if (!page) {
+      netLog('candidate-empty', { url: candidate });
+      return null;
+    }
+    const canonical = canonicalFromHtml(page.html);
+    const finalUrl = page.url && !/^https?:\/\/r\.jina\.ai/i.test(page.url) ? page.url : '';
+    const target = canonical || (finalUrl && officialProductUrl(finalUrl, model) ? finalUrl : '');
+    const hay = (String(page.html || '').replace(/&amp;/g, '&') + ' ' + candidate + ' ' + target)
+      .toLowerCase().replace(/[^a-z0-9]/g, '');
+    const matched = hay.includes(modelBase(model));
+    const validTarget = !!target && officialProductUrl(target, model);
+    netLog('candidate-verify', { url: candidate, via: page.via, finalUrl: page.url,
+      canonical, target, modelMatched: matched, validOfficialProductUrl: validTarget,
+      hasSpecMarkers: /specification-section-item|specification-sections/i.test(page.html) });
+    if (matched && (validTarget || /\/c-p\//i.test(page.html))) {
+      return { ...page, canonical: target || canonical, modelMatched: true };
+    }
+    // Основной скрипт дополнительно проверяет исходный URL через Reader,
+    // если Philips перенаправил запрос на общий каталог.
+    if (matched && !validTarget) {
+      netLog('candidate-reader-recheck-start', { url: candidate });
+      const rr = await gmFetch(READER(candidate), 55000, {
+        'X-Return-Format': 'html', 'X-Timeout': '28',
+        'X-Wait-For-Selector': '[data-testid^="specification-section-item"]'
+      });
+      const canon2 = canonicalFromHtml(rr.text);
+      const readerMatched = htmlHasModel(rr.text, model);
+      netLog('candidate-reader-recheck-finish', { status: rr.status, bytes: rr.text.length,
+        finalUrl: rr.finalUrl, canonical: canon2, modelMatched: readerMatched });
+      if (rr.status === 200 && rr.text && ((canon2 && officialProductUrl(canon2, model)) ||
+        (!canon2 && readerMatched && /\/c-p\//i.test(rr.text)))) {
+        return { html: rr.text, url: canon2 || candidate, via: 'reader', requestedUrl: candidate,
+          canonical: canon2, modelMatched: true };
       }
     }
-    const queries = [model, modelBase(model), modelBase(model) + ' Philips TV', 'site:philips.co.uk/c-p/ ' + model, 'site:philips.com/c-p/ ' + model];
+    return null;
+  }
+
+  async function findOfficialPhilips(model) {
+    const base = modelBase(model);
+    const candidates = [];
+    // Полностью повторяем порядок и варианты URL из findCard() основного скрипта.
+    const variants = [...new Set([model, /\//.test(model) ? model : model + '/12'])];
+    variants.forEach(value => {
+      const u = value.replace(/\//g, '_');
+      candidates.push(
+        'https://www.philips.co.uk/c-p/' + u + '/',
+        'https://www.philips.co.uk/c-p/' + u.toLowerCase() + '/',
+        'https://www.philips.co.uk/c-p/' + u + '_12/',
+        'https://www.philips.co.uk/c-p/' + u + '_12',
+        'https://www.philips.com/c-p/' + u + '/',
+        'https://www.philips.com/c-p/' + u + '_12/'
+      );
+    });
+    for (const url of [...new Set(candidates)]) {
+      const found = await verifyOfficialCandidate(url, model);
+      if (found) return found;
+    }
+
+    const queries = [...new Set([model, base, base + ' TV', base + ' Philips'])];
     for (const query of queries) {
       const searchUrls = [
-        'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(query),
-        'https://www.bing.com/search?q=' + encodeURIComponent(query),
-        'https://www.philips.co.uk/c-w/search?q=' + encodeURIComponent(query)
+        'https://www.philips.co.uk/c-w/search?q=' + encodeURIComponent(query),
+        'https://www.philips.co.uk/search?q=' + encodeURIComponent(query),
+        'https://html.duckduckgo.com/html/?q=' + encodeURIComponent('site:philips.co.uk/c-p/ ' + query),
+        'https://www.bing.com/search?q=' + encodeURIComponent('site:philips.co.uk/c-p/ ' + query)
       ];
       for (const searchUrl of searchUrls) {
         netLog('search-start', { query, url: searchUrl });
         const page = await fetchOfficial(searchUrl);
-        if (!page) { netLog('search-empty', { query, url: searchUrl }); continue; }
+        if (!page) {
+          netLog('search-empty', { query, url: searchUrl });
+          continue;
+        }
         const links = productLinks(page.html, model);
         netLog('search-results', { query, via: page.via, finalUrl: page.url, productLinks: links });
         for (const link of links) {
-          const product = await fetchOfficial(link, '[data-testid^="specification-section-item"]');
-          if (!product) continue;
-          const canonical = canonicalFromHtml(product.html);
-          const matched = officialProductUrl(canonical || product.url, model) || htmlHasModel(product.html, model);
-          netLog('product-verify', { link, via: product.via, finalUrl: product.url, canonical, modelMatched: matched,
-            hasSpecMarkers: /specification-section-item|specification-sections/i.test(product.html) });
-          if (matched) return { ...product, canonical, modelMatched: true };
+          const found = await verifyOfficialCandidate(link, model);
+          if (found) return found;
+        }
+        // Тот же дополнительный проход Reader по поисковой выдаче, что и в основном скрипте.
+        const rr = await gmFetch(READER(searchUrl), 45000, { 'X-Return-Format': 'html' });
+        netLog('search-reader-finish', { query, status: rr.status, bytes: rr.text.length,
+          finalUrl: rr.finalUrl, error: rr.error || '' });
+        if (rr.status === 200 && rr.text) {
+          const readerLinks = productLinks(rr.text, model);
+          netLog('search-reader-results', { query, productLinks: readerLinks });
+          for (const link of readerLinks) {
+            const found = await verifyOfficialCandidate(link, model);
+            if (found) return found;
+          }
         }
       }
     }
+    netLog('official-card-not-found', { model });
     return null;
   }
   async function loadOfficialPhilips(model) {
