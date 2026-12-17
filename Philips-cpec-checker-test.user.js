@@ -569,7 +569,7 @@ function philipsProductUrl(url, model) {
 try {
 const u = new URL(url);
 const host = u.hostname.toLowerCase().replace(/^www\./, '');
-if (!['philips.co.uk','philips.com','philips.bg','philips.ua','acc.philips.ua'].includes(host)) return false;
+if (!['philips.co.uk','philips.com','philips.bg','philips.ua','acc.philips.ua','philips.ie','acc.philips.ie'].includes(host)) return false;
 const path = decodeURIComponent(u.pathname || '').toLowerCase();
 return /^\/(?:[a-z]{2}\/)?c-p\//.test(path) && path.replace(/[^a-z0-9]/g, '').includes(philipsBaseModel(model));
 } catch (e) { return false; }
@@ -600,7 +600,7 @@ const base = philipsBaseModel(model);
 if (!base) return [];
 const text = decodeUrls(String(html || '')).replace(/&amp;/g, '&');
 const found = [];
-const re = /https?:\/\/(?:www\.)?(?:philips\.(?:co\.uk|com|bg|ua)|acc\.philips\.ua)\/[^\s"'<>)]*|(?:https?:)?\/\/(?:www\.)?(?:philips\.(?:co\.uk|com|bg|ua)|acc\.philips\.ua)\/[^\s"'<>)]*|\/c-p\/[A-Za-z0-9_./%-]+/gi;
+const re = /https?:\/\/(?:www\.)?(?:philips\.(?:co\.uk|com|bg|ua|ie)|acc\.philips\.(?:ua|ie))\/[^\s"'<>)]*|(?:https?:)?\/\/(?:www\.)?(?:philips\.(?:co\.uk|com|bg|ua)|acc\.philips\.ua)\/[^\s"'<>)]*|\/c-p\/[A-Za-z0-9_./%-]+/gi;
 let m;
 while ((m = re.exec(text))) {
 let u = m[0].replace(/[),;]+$/g, '');
