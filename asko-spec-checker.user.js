@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         ASKO: сверка характеристик (russia ↔ official)
 // @namespace    asko-russia.spec-checker
-// @version      2.9.5
-// @description  v2.9.5: Добавлены сопоставления характеристик холодильников из первой CSV-таблицы. v2.9.2: Добавлен прямой адрес карточки OCSM8478GG, если поиск ASKO не выдаёт модель. v2.9.1: Исправлено сопоставление освещения духовки: «2 галогенных» распознаётся как двойная галогенная подсветка. v2.9.0: ВОССТАНОВЛЕНО сопоставление программ духовки/стирки/сушки по спискам оф. (токены + точные алиасы), нейтральный статус «нет на оф, не нашёл» вместо красного, подсветка совпавшего пункта списка в попапе. Сохранены правки 2.8.0: пар/накипь/телескопы/освещение духовки.
+// @version      2.9.6
+// @description  v2.9.6: Исправлены составные поля предупреждений/контейнеров, числовые параметры и характеристики вакууматора/подогревателя. v2.9.2: Добавлен прямой адрес карточки OCSM8478GG, если поиск ASKO не выдаёт модель. v2.9.1: Исправлено сопоставление освещения духовки: «2 галогенных» распознаётся как двойная галогенная подсветка. v2.9.0: ВОССТАНОВЛЕНО сопоставление программ духовки/стирки/сушки по спискам оф. (токены + точные алиасы), нейтральный статус «нет на оф, не нашёл» вместо красного, подсветка совпавшего пункта списка в попапе. Сохранены правки 2.8.0: пар/накипь/телескопы/освещение духовки.
 // @author       internal
 // @match        https://asko-russia.ru/*
 // @match        https://www.asko-russia.ru/*
@@ -20,7 +20,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const SCRIPT_VERSION = '2.9.5';
+const SCRIPT_VERSION = '2.9.6';
 const OFFICIAL_ORIGIN = 'https://ru.asko.com';
 const GM_FETCH_TIMEOUT = 12000;
 const OVERALL_TIMEOUT = 45000;
@@ -56,7 +56,7 @@ F('switches', ['Переключатели'], ['Панель управлени�
 F('display', ['Дисплей', 'Тип дисплея'], ['Дисплей', 'Тип дисплея']),
 F('timer', ['Таймер'], ['Таймер']),
 F('child_lock', ['Блокировка от детей', 'Защита от детей', 'Блокировка от детей (KidSafe™)'], ['Блокировка от детей', 'Защита от детей', 'Безопасность детей', 'Блокировка панели управления']),
-F('power_conn', ['Мощность подключения, Вт', 'Мощность подключения, кВт'], ['Мощность подключения']),
+F('power_conn', ['Мощность подключения, Вт', 'Мощность подключения, кВт', 'Мощность подключения'], ['Мощность подключения']),
 F('energy_class', ['Класс энергопотребления'], ['Класс энергопотребления', 'Класс энергоэффективности']),
 F('noise', ['Уровень шума, дБ', 'Максимальный уровень шума, дБ', 'Уровень шума при стирке, дБ', 'Уровень шума при отжиме, дБ'], ['Уровень шума, дБ', 'Уровень шума, дБ(А)']),
 F('material', ['Материал', 'Материал корпуса', 'Материал прибора'], ['Материал', 'Материал прибора', 'Материал корпуса']),
@@ -130,8 +130,9 @@ F('fridge_super_freeze', ['Быстрая заморозка (Fast Freeze)', 'Б
 F('fridge_freeze_capacity', ['Мощность замораживания, кг/24ч'], ['Мощность замораживания (24 ч)']),
 F('fridge_storage_time', ['Время поддержания температуры при отключении электричества'], ['Время поддержания температуры при отключении электроэнергии']),
 F('fridge_door_panels', ['Монтаж дверных панелей'], ['Крепление дверцы']),
-F('fridge_wooden_tray', ['Большой выдвижной деревянный поднос'], ['Выдвижной поднос']),
+F('fridge_wooden_tray', ['Большой выдвижной деревянный поднос'], ['Большой выдвижной деревянный сервировочный поднос', 'Выдвижной поднос']),
 F('fridge_freezer_compartments', ['Количество отсеков (морозильное отделение)'], ['Отделение для замораживания']),
+F('fridge_text_alarm', ['Текстовое предупреждение на дисплее'], ['Сигнализация открытой двери', 'Сигнализация повышения температуры']),
 F('fridge_defrost', ['Система размораживания'], ['No Frost']),
 F('fridge_vol', ['Общий полезный объем, л', 'Полезный объем, л'], ['Полезный объем', 'Полезный объем холодильного отделения']),
 F('fridge_multibox', ['Многофункциональный контейнер (MultiBox)'], ['Контейнер для хранения сыра и масла']),
@@ -441,7 +442,7 @@ const n = normName(b);
 if (field.id === 'mw_cool_door') return /охлаждаем.*двер|cooldoor/.test(n);
 if (field.id === 'mw_soft_door') return /плавн.*открыв|плавн.*закрыв/.test(n);
 if (field.id === 'drawer_push_open') return /открывани.*нажати|нажати/.test(n);
-return isYesValue(a) ? (isYesValue(b) || /да/.test(n) || (field.id === 'warmer_defrost' && /разморажив/.test(n)) || (field.id === 'warmer_temp_timer' && /выбор температур.*времен/.test(n))) : null;
+return isYesValue(a) ? (isYesValue(b) || /да/.test(n) || (field.id === 'warmer_defrost' && /разморажив/.test(n)) || (field.id === 'warmer_temp_timer' && /выбор температур.*времен/.test(n)) || (field.id === 'warmer_keep_warm' && /поддержани.*температур|подогреван/.test(n)) || (field.id === 'coffee_light' && /светодиодн|led|освещен/.test(n))) : null;
 }
 if (field && field.id === 'vacuum_levels') return /3 уровня вакуума/.test(normName(b)) && parseAllNumbers(a)[0] === 3;
 if (field && field.id === 'vacuum_seal_levels') return /3 продолжительност.*запайк/.test(normName(b)) && parseAllNumbers(a)[0] === 3;
@@ -1036,11 +1037,16 @@ const centerPower = getByNames(offMap, ['Мощность центральной
 const centerMaxPower = getByNames(offMap, ['Максимальная мощность центральной зоны']);
 if (centerPower != null && centerMaxPower != null) offVal = String(centerPower) + ' / ' + String(centerMaxPower);
 }
+if (field.id === 'coffee_containers' || field.id === 'fridge_text_alarm') {
+const found = field.namesOff.map(n => { const k = Object.keys(offMap).find(x => normName(x) === normName(n)); return k ? { key: k, value: offMap[k] } : null; });
+offVal = found.every(Boolean) ? found.map(x => x.key + ': ' + x.value).join(' | ') : null;
+}
 const rowName = ourKey || field.namesOurs[0];
 const offNameHit = field.namesOff.concat(field.namesOurs).find(n => Object.keys(offMap).some(k => normName(k) === normName(n))) || field.namesOff[0] || '';
 const fmt = formatOfficialDisplay(field, offVal, offNameHit);
 let status = 'only_one';
 let items = null;
+let notes = fmt.notes;
 if ((field.id === 'wm_leak' || field.id === 'dw_leak')) {
 const leakEntries = Object.entries(offMap || {}).filter(([k]) => /протеч|aqua ?safe|aqua ?stop|aquasafe/i.test(normName(k)));
 if (leakEntries.length) {
@@ -1055,7 +1061,11 @@ if (offVal == null) {
 rows.push({ id: field.id, name: rowName, ours: oursVal, off: null, offDisplay: '—', notes: ['оф. сайт не публикует это поле'], status: 'only_ours', items: null });
 return;
 }
-if (LONG_LIST_IDS.has(field.id)) {
+if (field.id === 'coffee_containers' || field.id === 'fridge_text_alarm') {
+const allFound = field.namesOff.every(n => Object.keys(offMap).some(k => normName(k) === normName(n)));
+status = allFound ? 'ok' : 'diff';
+notes = allFound ? ['все составные официальные характеристики найдены; значения не сравниваются'] : ['найдены не все составляющие официальные характеристики'];
+} else if (LONG_LIST_IDS.has(field.id)) {
 const lr = compareLongLists(oursVal, offVal);
 status = lr.status || 'only_ours';
 items = lr.items;
@@ -1063,7 +1073,7 @@ items = lr.items;
 const r = valuesEqual(oursVal, offVal, field);
 status = r === null ? (isNoValue(oursVal) === isNoValue(offVal) ? 'ok' : 'diff') : (r ? 'ok' : 'diff');
 }
-rows.push({ id: field.id, name: rowName, ours: oursVal, off: offVal, offDisplay: fmt.display || offVal, notes: fmt.notes, status, items });
+rows.push({ id: field.id, name: rowName, ours: oursVal, off: offVal, offDisplay: fmt.display || offVal, notes, status, items });
 });
 return dedupeRows(rows.concat(presRows, progRows, featRows));
 }
