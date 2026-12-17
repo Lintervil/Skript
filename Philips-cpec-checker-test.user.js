@@ -1383,25 +1383,41 @@ const ours = parseOurs(document);
 const brand = detectBrand(ours.specs, ours.title, location.pathname + location.search);
 const model = extractModel(brand, ours.title, location.pathname + location.search, ours.specs);
 log('[START] title="'+ours.title+'" brand='+brand+' model='+model+' localFields='+Object.keys(ours.specs).length+' page='+location.href);
-const nOurs = Object.keys(ours.specs).filter(k => !SKIP.test(k)).length;
+let nOurs = 0, official;
+try {
+log('[TRACE] runNow: after START');
+nOurs = Object.keys(ours.specs).filter(k => !SKIP.test(k)).length;
+log('[TRACE] runNow: after local field count='+nOurs);
 setBody('<div class="pt-meta"><b>' + esc(ours.title) + '</b></div><div class="pt-meta">Бренд: <b>' + esc((BRAND_CFG[brand] || {}).title || 'не определён') + '</b> · модель: <b>' + esc(model || '—') + '</b> · наших полей: ' + nOurs + '</div>' + urlRow() + '<div class="pt-meta" id="pt-step">Поиск оф. карточки…</div>');
+log('[TRACE] runNow: after setBody');
 const ug = $('pt-urlgo'); if (ug) ug.onclick = () => { manualUrl = $('pt-url').value.trim(); GM_setValue('pt_manual_url', manualUrl); last = null; LOG.length = 0; runNow(); };
 const step = m => { const e = $('pt-step'); if (e) e.textContent = m; };
-let official;
 if (!brand) official = { ok: false, why: 'бренд не определён — автоматический поиск остановлен' };
 else if (!manualUrl && !model) official = { ok: false, why: 'модель не определена — автоматический поиск остановлен, чтобы не выбрать чужой телевизор' };
 else {
+log('[TRACE] runNow: before loadOfficial');
 try {
 official = await Promise.race([
 loadOfficial(brand || 'samsung', model, manualUrl, step),
 new Promise(res => setTimeout(() => res({ ok: false, why: 'таймаут поиска' }), OVERALL_MS))
 ]);
-} catch (e) { official = { ok: false, why: String(e && e.message || e) }; }
+log('[TRACE] runNow: loadOfficial settled ok='+!!official.ok+' why='+(official.why||''));
+} catch (e) {
+log('[RUN ERROR] loadOfficial: '+String(e && e.stack || e));
+official = { ok: false, why: String(e && e.message || e) };
+}
 }
 const rows = official.ok ? buildRows(ours.specs, official.specs) : [];
 if (official.ok) highlight(rows);
 last = { title: ours.title, brand, model, rows, official, nOurs };
 render(); updateSt();
+log('[TRACE] runNow: finished');
+} catch (e) {
+log('[RUN ERROR] '+String(e && e.stack || e));
+setSt('bad', 'ошибка выполнения');
+last = { title: ours.title, brand, model, rows: [], official: { ok:false, why:String(e && e.message || e) }, nOurs };
+try { render(); updateSt(); } catch (_) {}
+}
 }
 async function runCompare() {
 setBody('<div class="pt-meta">Читаю товары со страницы сравнения…</div>');
