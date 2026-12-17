@@ -819,18 +819,29 @@ if (rr.status === 200 && rr.text) { for (const mv of modelVariants(brand, model)
 }
 return null;
 }
+function philipsValidSpecCount(specs) {
+  let n = 0;
+  for (const [k, v] of Object.entries(specs || {})) {
+    const key = norm(k);
+    const val = clean(v);
+    if (OFF_SET.has(key) && val && norm(val) !== key && val.length < 1200) n++;
+  }
+  return n;
+}
 async function loadOfficial(brand, model, manualUrl, onStep) {
 if (!brand || !BRAND_CFG[brand]) return { ok: false, why: 'не удалось надёжно определить бренд' };
 if (!manualUrl && (!model || clean(model).length < 5)) return { ok: false, why: 'модель не определена — поиск остановлен, чтобы не выбрать чужой телевизор' };
-const ck = 'off:v3:' + brand + ':' + (manualUrl || model);
+const ck = (brand === 'philips' ? 'off:v4:' : 'off:v3:') + brand + ':' + (manualUrl || model);
 const hit = cGet(ck);
 if (hit && (brand !== 'philips' || philipsProductUrl(hit.url, model))) {
   if (brand === 'philips') {
+    const valid = philipsValidSpecCount(hit.specs);
     const entries = Object.entries(hit.specs || {}).slice(0, 30).map(([k,v]) => k+'='+String(v).slice(0,180));
-    log('[CACHE HIT] key='+ck+' url='+(hit.url||'')+' fields='+Object.keys(hit.specs||{}).length+' sample='+entries.join(' || ').slice(0,5200));
-    return Object.assign({}, hit, { _cacheHit: true, _cacheKey: ck });
-  }
-  return hit;
+    log('[CACHE CHECK] key='+ck+' url='+(hit.url||'')+' fields='+Object.keys(hit.specs||{}).length+' validSpecs='+valid+' sample='+entries.join(' || ').slice(0,5200));
+    if (valid >= 4) return Object.assign({}, hit, { _cacheHit: true, _cacheKey: ck });
+    log('[CACHE REJECT] cached Philips result contains only '+valid+' valid technical fields; refetching');
+    try { GM_deleteValue('pt3_'+ck); } catch (e) {}
+  } else return hit;
 }
 let url = manualUrl;
 if (!url) url = await findCard(brand, model, onStep);
@@ -862,7 +873,8 @@ try { const actualHost = new URL(page.url || url).hostname.replace(/^www\\./, ''
 const specs = await extractSpecs(brand, page, url);
 if(brand==='philips') log('[LOAD RESULT] fields='+Object.keys(specs).length+' '+Object.keys(specs).slice(0,60).join(' | '));
 if (model) { const modelCore = model.toLowerCase().replace(/[^a-z0-9]/g, ''); const pageHay = (decodeUrls(page.html) + ' ' + (page.url || url)).toLowerCase().replace(/[^a-z0-9]/g, ''); if (modelCore.length >= 6 && !pageHay.includes(modelCore)) return { ok: false, why: 'модель на официальной странице не совпадает с моделью товара', url }; }
-if (Object.keys(specs).length < 4) return { ok: false, why: 'характеристики не распознаны (' + Object.keys(specs).length + ')', url };
+const validPhilips = brand === 'philips' ? philipsValidSpecCount(specs) : Object.keys(specs).length;
+if (validPhilips < 4) return { ok: false, why: brand === 'philips' ? 'характеристики Philips не распознаны: найдено '+validPhilips+' достоверных технических полей из '+Object.keys(specs).length+' всего' : 'характеристики не распознаны (' + Object.keys(specs).length + ')', url };
 const data = { ok: true, url: page.url || url, brand, specs, _cacheHit: false, _source: page.via || 'direct', _cacheKey: ck };
 cSet(ck, data);
 return data;
