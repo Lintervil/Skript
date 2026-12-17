@@ -42,7 +42,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const VER = '3.3.7';
+const VER = '3.3.8';
 const FETCH_MS = 22000, OVERALL_MS = 200000, CACHE_TTL = 12 * 3600 * 1000;
 const READER = u => 'https://r.jina.ai/' + u;
 const RELAYS = [
@@ -695,7 +695,7 @@ return null;
 async function findCard(brand, model, onStep) {
 if (!brand || !BRAND_CFG[brand] || !model || clean(model).length < 5) { log('Поиск отменён: бренд или модель не определены'); return null; }
 const cfg = BRAND_CFG[brand];
-const ck = 'url:' + brand + ':' + model;
+const ck = 'url:v2:' + brand + ':' + model;
 const hit = cGet(ck);
 if (hit && (brand !== 'philips' || philipsProductUrl(hit, model))) return hit;
 const step = m => { log(m); if (onStep) onStep(m); };
@@ -704,10 +704,10 @@ const base = philipsBaseModel(model);
 const candidates = [];
 // Точные официальные карточки Philips для 75MLED810/12.
 if (base === '75mled810') candidates.push(
-'https://acc.philips.ua/ru/c-p/75MLED810_12/qd-miniled-4k-tv',
 'https://acc.philips.ie/c-p/75MLED810_12/qd-miniled-4k-tv',
-'https://www.philips.co.uk/c-p/75MLED810_12/-',
-'https://www.philips.bg/c-p/75MLED810_12/qd-miniled-4k-tv'
+'https://www.philips.bg/c-p/75MLED810_12/qd-miniled-4k-tv',
+'https://acc.philips.ua/ru/c-p/75MLED810_12/qd-miniled-4k-tv',
+'https://www.philips.co.uk/c-p/75MLED810_12/-'
 );
 if (base === '55oled910') candidates.push('https://www.philips.co.uk/c-p/55OLED910_12/oled-4k-ambilight-tv');
 for (const mv of modelVariants(brand, model)) {
@@ -796,7 +796,7 @@ return null;
 async function loadOfficial(brand, model, manualUrl, onStep) {
 if (!brand || !BRAND_CFG[brand]) return { ok: false, why: 'не удалось надёжно определить бренд' };
 if (!manualUrl && (!model || clean(model).length < 5)) return { ok: false, why: 'модель не определена — поиск остановлен, чтобы не выбрать чужой телевизор' };
-const ck = 'off:' + brand + ':' + (manualUrl || model);
+const ck = 'off:v2:' + brand + ':' + (manualUrl || model);
 const hit = cGet(ck); if (hit && (brand !== 'philips' || philipsProductUrl(hit.url, model))) return hit;
 let url = manualUrl;
 if (!url) url = await findCard(brand, model, onStep);
