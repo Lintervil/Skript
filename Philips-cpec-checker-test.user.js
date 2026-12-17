@@ -615,11 +615,11 @@ if (probe && typeof probe === 'object') {
   // Some Philips models publish individual picture modes as values of one aggregate feature.
   // Split only a small, explicit allowlist into canonical presence fields.
   const pictureValueFeatures = [
-    [/домашно\\s+кино|домашний\\s+кинотеатр|home\\s+cinema/i, 'домашний кинотеатр'],
-    [/\\beco\\b|\\bеко\\b|енергоспест/i, 'эко'],
-    [/natural\\s+motion|идеальное естественное движение|естествено движение/i, 'идеальное естественное движение'],
-    [/\\bмонитор\\b|\\bmonitor\\b/i, 'монитор'],
-    [/\\bперсонален\\b|\\bперсональный\\b|\\bpersonal\\b/i, 'персональный']
+    [/домашно\s+кино|домашний\s+кинотеатр|home\s+cinema/i, 'домашний кинотеатр'],
+    [/\beco\b|\bеко\b|енергоспест/i, 'эко'],
+    [/natural\s+motion|идеальное естественное движение|естествено движение/i, 'идеальное естественное движение'],
+    [/\bмонитор\b|\bmonitor\b/i, 'монитор'],
+    [/\bперсонален\b|\bперсональный\b|\bpersonal\b/i, 'персональный']
   ];
   let flightSpecAdded = 0, flightValueFeaturesAdded = 0;
   const flightChapters = Array.isArray(expandedProbe.csChapter) ? expandedProbe.csChapter : [];
