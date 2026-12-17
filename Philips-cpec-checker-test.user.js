@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.3.6
+// @version      3.3.9
 // @description  v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -330,18 +330,24 @@ setTimeout(() => fin({ status: -1, text: '' }), ms + 2500);
 }
 const cGet = k => { try { const o = JSON.parse(GM_getValue('pt3_' + k, 'null')); if (!o) return null; if (Date.now() - o.t > CACHE_TTL) return null; return o.d; } catch (e) { return null; } };
 const cSet = (k, d) => { try { GM_setValue('pt3_' + k, JSON.stringify({ t: Date.now(), d })); } catch (e) {} };
+function philipsNotFoundHtml(html) {
+const t = String(html || '');
+const title = (t.match(/<title\\b[^>]*>([\\s\\S]*?)<\\/title>/i) || [,''])[1];
+return /web\\.pages\\.notfound\\.title|page not found|404 not found/i.test(title) || /web\\.pages\\.notfound\\.title/i.test(t.slice(0, 30000));
+}
 async function getPage(url, deep, waitSel) {
 const ck = 'raw:' + url + (waitSel ? '#w' : '');
 const hit = cGet(ck); if (hit) return hit;
 const one = async (u, tag, ms, hdr) => {
 const r = await gmFetch(u, ms, hdr);
 if (/philips/i.test(url) || /philips/i.test(u)) { log('[HTTP '+tag+'] status='+r.status+' bytes='+(r.text||'').length+' requested='+u.slice(0,180)+' final='+(r.finalUrl||'—')); if(r.text){const d=diagHtml(r.text);log('[HTML '+tag+'] title="'+d.title+'" selectors='+JSON.stringify(d.counts));d.hints.slice(0,5).forEach(h=>log('[HTML hint] '+h));} }
+if (r.status === 200 && r.text && r.text.length > 400 && /philips/i.test(url) && philipsNotFoundHtml(r.text)) { log('[HTML REJECT] Philips returned a not-found page with HTTP 200: '+u.slice(0,150)); return { nf: 1 }; }
 if (r.status === 200 && r.text && r.text.length > 400) return { html: r.text, url: r.finalUrl || url, via: tag };
 if (r.status === 404) return { nf: 1 };
 return null;
 };
 let v = await one(url, 'direct', 16000);
-if (v) { log('✓ direct ' + url.slice(0, 78)); cSet(ck, v); return v; }
+if (v && !v.nf) { log('✓ direct ' + url.slice(0, 78)); cSet(ck, v); return v; }
 if (!v || !v.nf) {
 for (let i = 0; i < RELAYS.length; i++) {
 v = await one(RELAYS[i](url), 'relay' + (i + 1), 28000);
@@ -695,7 +701,7 @@ return null;
 async function findCard(brand, model, onStep) {
 if (!brand || !BRAND_CFG[brand] || !model || clean(model).length < 5) { log('Поиск отменён: бренд или модель не определены'); return null; }
 const cfg = BRAND_CFG[brand];
-const ck = 'url:v2:' + brand + ':' + model;
+const ck = 'url:v3:' + brand + ':' + model;
 const hit = cGet(ck);
 if (hit && (brand !== 'philips' || philipsProductUrl(hit, model))) return hit;
 const step = m => { log(m); if (onStep) onStep(m); };
@@ -704,9 +710,10 @@ const base = philipsBaseModel(model);
 const candidates = [];
 // Точные официальные карточки Philips для 75MLED810/12.
 if (base === '75mled810') candidates.push(
-'https://acc.philips.ie/c-p/75MLED810_12/qd-miniled-4k-tv',
-'https://www.philips.bg/c-p/75MLED810_12/qd-miniled-4k-tv',
 'https://acc.philips.ua/ru/c-p/75MLED810_12/qd-miniled-4k-tv',
+'https://www.philips.bg/c-p/75MLED810_12/qd-miniled-4k-tv',
+'https://acc.philips.ie/c-p/75MLED810_12/qd-miniled-4k-tv',
+'https://www.philips.ie/c-p/75MLED810_12/qd-miniled-4k-tv',
 'https://www.philips.co.uk/c-p/75MLED810_12/-'
 );
 if (base === '55oled910') candidates.push('https://www.philips.co.uk/c-p/55OLED910_12/oled-4k-ambilight-tv');
@@ -796,7 +803,7 @@ return null;
 async function loadOfficial(brand, model, manualUrl, onStep) {
 if (!brand || !BRAND_CFG[brand]) return { ok: false, why: 'не удалось надёжно определить бренд' };
 if (!manualUrl && (!model || clean(model).length < 5)) return { ok: false, why: 'модель не определена — поиск остановлен, чтобы не выбрать чужой телевизор' };
-const ck = 'off:v2:' + brand + ':' + (manualUrl || model);
+const ck = 'off:v3:' + brand + ':' + (manualUrl || model);
 const hit = cGet(ck); if (hit && (brand !== 'philips' || philipsProductUrl(hit.url, model))) return hit;
 let url = manualUrl;
 if (!url) url = await findCard(brand, model, onStep);
