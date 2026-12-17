@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips CPEC Parser 1 — диагностический парсер
 // @namespace    https://asko-russia.ru/
-// @version      0.2.0
+// @version      0.3.0
 // @description  Отдельный тестовый сборщик характеристик Philips и карточки нашего сайта.
 // @match        *://*/*
 // @grant        GM_setClipboard
@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.2.0';
+  const VERSION = '0.3.0';
 
   function clean(value) {
     return String(value == null ? '' : value)
@@ -78,32 +78,31 @@
     const records = [];
     const seen = new Set();
 
-    // Актуальная разметка Philips: label p[data-testid] + соседний div со значением.
+    // В актуальной разметке значение находится во вложенном div после label.
+    // Не полагаемся на конкретный хеш-класс React: сначала ищем ближайшую строку,
+    // затем перебираем соседние элементы и контейнеры строки.
     doc.querySelectorAll('p[data-testid^="specification-section-item"]').forEach(label => {
       const row = label.closest('[class*="_1l2gnmq7"]') || label.parentElement;
-      const valueBox = label.nextElementSibling || (row && row.querySelector('div'));
+      let valueBox = label.nextElementSibling;
+      if (!valueBox && row) {
+        valueBox = Array.from(row.children).find(node => node !== label && /^(DIV|P|SPAN)$/.test(node.tagName));
+      }
+      if (!valueBox && row) valueBox = row.querySelector(':scope > div, :scope > p, :scope > span');
       if (!valueBox) return;
 
-      let group = '';
       const section = label.closest('section[data-testid^="specification-section-"]');
-      if (section) {
-        const heading = section.querySelector('h2 button p, h2');
-        group = elementText(heading);
-      }
-      addRecord(records, seen, elementText(label), elementText(valueBox), group, 'philips-testid');
+      const heading = section && section.querySelector('h2 button p, h2');
+      addRecord(records, seen, elementText(label), elementText(valueBox), elementText(heading), 'philips-testid');
     });
 
-    // Резервный разбор секций, если data-testid отсутствует или изменился.
+    // Резерв: строки внутри секций, даже если внутренний CSS-класс изменился.
     if (records.length < 5) {
       doc.querySelectorAll('section[data-testid^="specification-section-"]').forEach(section => {
-        if (!section.querySelector('[data-testid^="specification-section-item"]')) return;
         const group = elementText(section.querySelector('h2 button p, h2'));
-        section.querySelectorAll('div[class*="_1l2gnmq7"]').forEach(row => {
-          const label = row.querySelector('p[data-testid]');
-          const value = label && label.nextElementSibling;
-          if (label && value) {
-            addRecord(records, seen, elementText(label), elementText(value), group, 'philips-section-fallback');
-          }
+        section.querySelectorAll('p[data-testid^="specification-section-item"]').forEach(label => {
+          const row = label.closest('[class*="_1l2gnmq7"]') || label.parentElement;
+          const value = label.nextElementSibling || (row && Array.from(row.children).find(node => node !== label && node.tagName === 'DIV'));
+          if (value) addRecord(records, seen, elementText(label), elementText(value), group, 'philips-section-fallback');
         });
       });
     }
@@ -111,12 +110,24 @@
     // Дополнительные стандартные пары dl/dt/dd.
     doc.querySelectorAll('dt').forEach(dt => {
       const dd = dt.nextElementSibling;
-      if (dd && dd.tagName === 'DD') {
-        addRecord(records, seen, elementText(dt), elementText(dd), '', 'philips-dl');
-      }
+      if (dd && dd.tagName === 'DD') addRecord(records, seen, elementText(dt), elementText(dd), '', 'philips-dl');
     });
-
     return records;
+  }
+
+  function getDiagnostics(doc) {
+    const sections = doc.querySelectorAll('section[data-testid^="specification-section-"]').length;
+    const items = doc.querySelectorAll('p[data-testid^="specification-section-item"]').length;
+    const roots = doc.querySelectorAll('[data-testid="specification-sections"]').length;
+    const jsonScripts = Array.from(doc.querySelectorAll('script[type="application/ld+json"], script#__NEXT_DATA__, script[type="application/json"]'));
+    const specScripts = jsonScripts.filter(script => /specification|technical|feature/i.test(script.textContent || '')).length;
+    const bodyTextLength = (doc.body && doc.body.innerText || '').trim().length;
+    let status = 'markup-not-found';
+    if (items) status = 'markup-found';
+    else if (sections) status = 'sections-without-items';
+    else if (specScripts) status = 'possible-specs-in-json';
+    else if (bodyTextLength < 300) status = 'page-not-loaded-or-empty';
+    return { status, specificationRoots: roots, specificationSections: sections, specificationItems: items, jsonScripts: jsonScripts.length, jsonScriptsWithSpecHints: specScripts, bodyTextLength, readyState: doc.readyState };
   }
 
   function detectPage(ourCount, philipsCount) {
@@ -136,10 +147,10 @@
     return grouped;
   }
 
-  function buildResult() {
+  function buildResult(doc = document, retry = 0) {
     // Обе структуры проверяются независимо от домена текущей страницы.
-    const ourRecords = parseOurSite(document);
-    const philipsRecords = parsePhilips(document);
+    const ourRecords = parseOurSite(doc);
+    const philipsRecords = parsePhilips(doc);
     const pageType = detectPage(ourRecords.length, philipsRecords.length);
     const records = ourRecords.concat(philipsRecords);
 
@@ -170,7 +181,11 @@
     heading.style.cssText = 'font-weight:bold;font-size:14px;margin-bottom:8px;';
     const info = document.createElement('div');
     info.textContent = result.pageType + ' · ' + result.title;
-    info.style.cssText = 'color:#555;margin-bottom:10px;overflow-wrap:anywhere;';
+    info.style.cssText = 'color:#555;margin-bottom:6px;overflow-wrap:anywhere;';
+    const diagnostics = document.createElement('div');
+    const d = result.diagnostics || {};
+    diagnostics.textContent = 'Диагностика: ' + (d.status || 'n/a') + ' · секций: ' + (d.specificationSections || 0) + ' · строк: ' + (d.specificationItems || 0) + ' · JSON: ' + (d.jsonScriptsWithSpecHints || 0) + ' · попытка: ' + (d.retry || 0);
+    diagnostics.style.cssText = 'font-size:11px;color:#666;margin-bottom:8px;overflow-wrap:anywhere;';
     const counts = document.createElement('div');
     counts.style.cssText = 'display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin:10px 0;';
     [['Наш сайт', result.counts.ourSite], ['Philips', result.counts.philips], ['Всего', result.counts.total]].forEach(([label, count]) => {
@@ -206,12 +221,30 @@
     close.style.cssText = 'padding:7px 10px;cursor:pointer;';
     close.addEventListener('click', () => panel.remove());
     actions.append(copy, close);
-    panel.append(heading, info, counts, preview, actions);
+    panel.append(heading, info, diagnostics, counts, preview, actions);
     document.body.append(panel);
   }
 
-  const result = buildResult();
-  window.PhilipsCpecParser1 = { buildResult, parseOurSite, parsePhilips, result };
+  let result = buildResult(document, 0);
+  window.PhilipsCpecParser1 = { buildResult, parseOurSite, parsePhilips, getDiagnostics, get result() { return result; } };
   console.info('[Philips CPEC Parser 1]', result);
   showPanel(result);
+
+  // Philips часто дорисовывает спецификации после document-idle (React/hydration).
+  // Делаем ограниченные повторные проверки и обновляем панель только при изменении результата.
+  const retryDelays = [500, 1200, 2500, 4500, 7000];
+  retryDelays.forEach((delay, index) => {
+    setTimeout(() => {
+      const next = buildResult(document, index + 1);
+      const changed = next.counts.ourSite !== result.counts.ourSite ||
+        next.counts.philips !== result.counts.philips ||
+        next.diagnostics.status !== result.diagnostics.status;
+      result = next;
+      window.PhilipsCpecParser1.result = result;
+      if (changed || index === retryDelays.length - 1) {
+        console.info('[Philips CPEC Parser 1] повторная проверка', result);
+        showPanel(result);
+      }
+    }, delay);
+  });
 })();
