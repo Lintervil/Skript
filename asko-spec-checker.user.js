@@ -201,7 +201,7 @@ const MM_NAME_RE = /мм|mm/i;
 const HOB_POWER_IDS = new Set(['burner_fl', 'burner_fr', 'burner_rl', 'burner_rr', 'burner_left', 'hob_center_power']);
 const ZONE_SIZE_IDS = new Set(['zone_fl_cm', 'zone_fr_cm', 'zone_rl_cm', 'zone_rr_cm', 'zone_left_cm', 'zone_center_cm']);
 const POWER_CONN_IDS = new Set(['power_conn', 'wm_heater']);
-const PRESENCE_IDS = new Set(['fridge_bottle_shelf', 'fridge_humidity', 'fridge_feet', 'fridge_alarm', 'oven_rails', 'oven_cool_fan', 'oven_soft_door', 'oven_probe', 'dw_scs', 'oven_stirrer', 'fridge_adaptive', 'wm_stack', 'dw_antisiphon', 'wm_feet', 'wm_sensi', 'wm_ads', 'wm_individual', 'wm_wifi', 'child_lock']);
+const PRESENCE_IDS = new Set(['oven_removable_glass', 'fridge_bottle_shelf', 'fridge_humidity', 'fridge_feet', 'fridge_alarm', 'oven_rails', 'oven_cool_fan', 'oven_soft_door', 'oven_probe', 'dw_scs', 'oven_stirrer', 'fridge_adaptive', 'wm_stack', 'dw_antisiphon', 'wm_feet', 'wm_sensi', 'wm_ads', 'wm_individual', 'wm_wifi', 'child_lock']);
 const VALUE_ALIASES = {
 '*': { 'да': ['да', 'есть', 'yes', '+', 'вкл'], 'нет': ['нет', 'отсутствует', 'no', '—', '-', 'нет.'] },
 type: { 'электрическая': ['электрическая', 'мультифункциональная', 'компактная духовка с функцией свч', 'hi-light', 'hilight'], 'индукционная': ['индукционная', 'индукция'], 'газовая': ['газовая', 'газ'], 'встраиваемая': ['встраиваемая', 'полностью встраиваемая'] },
