@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.4.8
+// @version      3.4.9
 // @description  v3.4.1: диагностические фрагменты Next.js Flight логируются независимо от числа найденных полей; v3.4.0: добавлен разбор HTML/текста, сериализованного в Next.js Flight, и диагностические фрагменты; v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -42,7 +42,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const VER = '3.4.8';
+const VER = '3.4.9';
 const FETCH_MS = 22000, OVERALL_MS = 200000, CACHE_TTL = 12 * 3600 * 1000;
 const READER = u => 'https://r.jina.ai/' + u;
 const RELAYS = [
@@ -564,6 +564,27 @@ if (probe && typeof probe === 'object') {
     return out;
   };
   log('[FLIGHT SPEC SHAPE] ' + JSON.stringify(shape(expandedProbe, 0)).slice(0,6500));
+  const specItems = [];
+  const chapters = Array.isArray(expandedProbe.csChapter) ? expandedProbe.csChapter : [];
+  for (const chapter of chapters) {
+    const items = Array.isArray(chapter && chapter.csItem) ? chapter.csItem : [];
+    for (const item of items) {
+      const vals = Array.isArray(item && item.csValue) ? item.csValue : [];
+      specItems.push({
+        chapter: clean(chapter && chapter.csChapterName || ''),
+        name: clean(item && item.csItemName || ''),
+        code: clean(item && item.csItemCode || ''),
+        freeFormat: clean(item && item.csItemIsFreeFormat || ''),
+        unit: clean(item && item.unitOfMeasure && item.unitOfMeasure.unitOfMeasureSymbol || ''),
+        values: vals.slice(0, 4).map(v => ({
+          name: clean(v && v.csValueName || ''),
+          code: clean(v && v.csValueCode || ''),
+          rank: clean(v && v.csValueRank || '')
+        }))
+      });
+    }
+  }
+  log('[FLIGHT SPEC ITEMS] count=' + specItems.length + ' ' + JSON.stringify(specItems.slice(0, 45)).slice(0, 10500));
 }
 } catch(e) { specProbe += ' error='+String(e).slice(0,160); }
 log('[FLIGHT SPEC REF] rows=' + Object.keys(flightRows).length + ' refs=' + refCount + ' resolved=' + resolvedCount + ' added=' + flightAdded + ' ' + specProbe + ' ' + refSamples.join(' || '));
