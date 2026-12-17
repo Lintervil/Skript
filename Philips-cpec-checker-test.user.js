@@ -421,6 +421,12 @@ if(c==='{'){if(depth===0)start=i;depth++;}
 else if(c==='}'&&depth>0){depth--;if(depth===0&&start>=0){const part=t.slice(start,i+1);if(part.length<1000000){try{jsonPairs(JSON.parse(part),into);}catch(e){}}start=-1;}}
 }
 }
+function visibleDocText(doc) {
+if(!doc||!doc.body)return '';
+const body=doc.body.cloneNode(true);
+body.querySelectorAll('script,style,noscript,svg,template').forEach(n=>n.remove());
+return body.innerText||body.textContent||'';
+}
 function grabNextFlight(doc, into) {
 let chunks=0, decodedBytes=0, useful=0;
 doc.querySelectorAll('script:not([src])').forEach(sc=>{
@@ -576,7 +582,7 @@ if (p) { const r = await gmFetch('https://www.tcl.com' + p, 20000); if (r.status
 }
 if (Object.keys(specs).length < cfg.minSpecs) {
 const before=Object.keys(specs).length;
-const rd = parseReader((doc.body && (doc.body.innerText || doc.body.textContent)) || '');
+const rd = parseReader(visibleDocText(doc));
 Object.keys(rd).forEach(k => { if (!(k in specs)) specs[k] = rd[k]; });
 if(brand==='philips') log('[PARSE TEXT FALLBACK] before='+before+' found='+Object.keys(rd).length+' after='+Object.keys(specs).length+' fields='+Object.keys(rd).slice(0,15).join(' | '));
 }
@@ -590,7 +596,7 @@ if(brand==='philips'){log('[READER HTTP] status='+rr.status+' bytes='+(rr.text||
 if (rr.status === 200 && rr.text) {
 let add = {};
 if (/<html|<div|<p[\s>]/i.test(rr.text.slice(0, 4000))) { const d2 = new DOMParser().parseFromString(rr.text, 'text/html'); add = cfg.parse(d2); grabJson(d2, add); }
-const rd = parseReader((/<html|<body/i.test(rr.text) ? ((new DOMParser().parseFromString(rr.text,'text/html').body||{}).innerText || '') : rr.text));
+const rd = parseReader((/<html|<body/i.test(rr.text) ? visibleDocText(new DOMParser().parseFromString(rr.text,'text/html')) : rr.text));
 Object.keys(rd).forEach(k => { if (!(k in add)) add[k] = rd[k]; });
 Object.keys(add).forEach(k => { if (!(k in specs)) specs[k] = add[k]; });
 log('reader дал +' + Object.keys(add).length + '; итог=' + Object.keys(specs).length + '; поля=' + Object.keys(add).slice(0,30).join(' | '));
