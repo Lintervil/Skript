@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.3.3
-// @description  v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
+// @version      3.3.4
+// @description  v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
 // @match        https://www.philips-tv.ru/*
@@ -16,6 +16,11 @@
 // @connect      philips.co.uk
 // @connect      www.philips.com
 // @connect      philips.com
+// @connect      www.philips.bg
+// @connect      philips.bg
+// @connect      acc.philips.ua
+// @connect      philips.ua
+// @connect      www.philips.ua
 // @connect      r.jina.ai
 // @connect      api.allorigins.win
 // @connect      api.codetabs.com
@@ -553,7 +558,7 @@ function philipsProductUrl(url, model) {
 try {
 const u = new URL(url);
 const host = u.hostname.toLowerCase().replace(/^www\./, '');
-if (!['philips.co.uk','philips.com'].includes(host)) return false;
+if (!['philips.co.uk','philips.com','philips.bg','philips.ua','acc.philips.ua'].includes(host)) return false;
 const path = decodeURIComponent(u.pathname || '').toLowerCase();
 return /^\/c-p\//.test(path) && path.replace(/[^a-z0-9]/g, '').includes(philipsBaseModel(model));
 } catch (e) { return false; }
@@ -584,7 +589,7 @@ const base = philipsBaseModel(model);
 if (!base) return [];
 const text = decodeUrls(String(html || '')).replace(/&amp;/g, '&');
 const found = [];
-const re = /https?:\/\/(?:www\.)?philips\.(?:co\.uk|com)\/[^\s"'<>)]*|(?:https?:)?\/\/(?:www\.)?philips\.(?:co\.uk|com)\/[^\s"'<>)]*|\/c-p\/[A-Za-z0-9_./%-]+/gi;
+const re = /https?:\/\/(?:www\.)?(?:philips\.(?:co\.uk|com|bg|ua)|acc\.philips\.ua)\/[^\s"'<>)]*|(?:https?:)?\/\/(?:www\.)?(?:philips\.(?:co\.uk|com|bg|ua)|acc\.philips\.ua)\/[^\s"'<>)]*|\/c-p\/[A-Za-z0-9_./%-]+/gi;
 let m;
 while ((m = re.exec(text))) {
 let u = m[0].replace(/[),;]+$/g, '');
@@ -629,6 +634,12 @@ const step = m => { log(m); if (onStep) onStep(m); };
 if (brand === 'philips') {
 const base = philipsBaseModel(model);
 const candidates = [];
+// Точные официальные карточки Philips для 75MLED810/12.
+if (base === '75mled810') candidates.push(
+'https://www.philips.co.uk/c-p/75MLED810_12/-',
+'https://www.philips.bg/c-p/75MLED810_12/qd-miniled-4k-tv',
+'https://acc.philips.ua/ru/c-p/75MLED810_12/qd-miniled-4k-tv'
+);
 if (base === '55oled910') candidates.push('https://www.philips.co.uk/c-p/55OLED910_12/oled-4k-ambilight-tv');
 for (const mv of modelVariants(brand, model)) {
 const u = mv.replace('/', '_');
