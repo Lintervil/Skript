@@ -435,60 +435,113 @@ return body.innerText||body.textContent||'';
 }
 function philipsFlightResolve(ref, rows, depth) {
 depth = depth || 0;
-if (depth > 12 || typeof ref !== 'string' || ref[0] !== '
-let chunks=0, decodedBytes=0, useful=0;
+if (depth > 12 || typeof ref !== 'string' || ref[0] !== '$' || /^\$(?:undefined|NaN|Infinity|-0|L)/.test(ref)) return ref;
+const m = /^\$([0-9a-f]+)(?::(.*))?$/i.exec(ref);
+if (!m) return ref;
+let value = rows[m[1].toLowerCase()];
+if (value === undefined) return ref;
+if (m[2]) for (const part of m[2].split(':')) {
+if (value == null) return undefined;
+if (Array.isArray(value) && /^\d+$/.test(part)) value = value[Number(part)];
+else value = value[part];
+}
+if (typeof value === 'string' && value[0] === '$') return philipsFlightResolve(value, rows, depth + 1);
+return value;
+}
+function philipsExpandFlight(value, rows, depth) {
+depth = depth || 0;
+if (depth > 18 || value == null) return value;
+if (typeof value === 'string') {
+const resolved = philipsFlightResolve(value, rows, 0);
+return resolved === value ? value : philipsExpandFlight(resolved, rows, depth + 1);
+}
+if (Array.isArray(value)) return value.map(x => philipsExpandFlight(x, rows, depth + 1));
+if (typeof value === 'object') {
+const out = {};
+Object.keys(value).forEach(k => { out[k] = philipsExpandFlight(value[k], rows, depth + 1); });
+return out;
+}
+return value;
+}
+function philipsCollectFlightSpecs(root, into) {
+let added = 0;
+const seen = new Set();
+const scalar = x => x == null ? '' : (typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean') ? clean(String(x)) : Array.isArray(x) && x.every(y => y == null || ['string','number','boolean'].includes(typeof y)) ? clean(x.filter(y => y != null).join('; ')) : '';
+const walk = (node, depth) => {
+if (!node || typeof node !== 'object' || depth > 22 || seen.has(node)) return;
+seen.add(node);
+if (Array.isArray(node)) { node.forEach(x => walk(x, depth + 1)); return; }
+for (const [k,val] of Object.entries(node)) {
+if (OFF_SET.has(norm(k))) { const v = scalar(val); if (v && !(k in into)) { into[k] = v; added++; } }
+}
+const nameKeys = ['name','label','title','key','attributeName','specificationName','featureName'];
+const valueKeys = ['value','val','text','attributeValue','specificationValue','featureValue','displayValue','values'];
+let name = '';
+for (const k of nameKeys) { const v = scalar(node[k]); if (v && OFF_SET.has(norm(v))) { name = v; break; } }
+if (name) for (const k of valueKeys) { const v = scalar(node[k]); if (v && !(name in into)) { into[name] = v; added++; break; } }
+Object.values(node).forEach(x => walk(x, depth + 1));
+};
+walk(root, 0);
+return {added};
+}
+function grabNextFlight(doc, into) {
+let chunks = 0, decodedBytes = 0, useful = 0;
 const flightRows = {}, flightPayloads = [];
-doc.querySelectorAll('script:not([src])').forEach(sc=>{
-const t=sc.textContent||'';
-if(!/__next_f|TURBOPACK/.test(t))return;
-const re=/self\.__next_f\.push\(\[1,"((?:\\.|[^"\\])*)"\]\)/g;
+doc.querySelectorAll('script:not([src])').forEach(sc => {
+const t = sc.textContent || '';
+if (!/__next_f|TURBOPACK/.test(t)) return;
+const re = /self\.__next_f\.push\(\[1,"((?:\\.|[^"\\])*)"\]\)/g;
 let m;
-while((m=re.exec(t))){
-let payload='';try{payload=JSON.parse('"'+m[1]+'"');}catch(e){continue;}
-chunks++;decodedBytes+=payload.length; flightPayloads.push(payload);
-const before=Object.keys(into).length;
-payload.split(/\\n/).forEach(line => { const rm=/^([0-9a-f]+):(.*)$/i.exec(line); if(!rm) return; try { flightRows[rm[1].toLowerCase()] = JSON.parse(rm[2]); } catch(e) {} });
-parseJsonFragments(payload,into);
-// Flight may contain HTML/JSON escaped inside string fields; decode common HTML escapes and parse the recovered markup too.
-const recovered=payload
-.replace(/\\u003c/gi,'<').replace(/\\u003e/gi,'>').replace(/\\u0026/gi,'&')
-.replace(/\\u0022/gi,'"').replace(/\\u0027/gi,"'");
-if(/<(?:html|body|main|section|div|table|dl|p|span)\b/i.test(recovered)){
-try{
-const fd=new DOMParser().parseFromString(recovered,'text/html');
-const fp=parsePhilips(fd);
-Object.keys(fp).forEach(k=>{if(!(k in into))into[k]=fp[k];});
-}catch(e){}
+while ((m = re.exec(t))) {
+let payload = '';
+try { payload = JSON.parse('"' + m[1] + '"'); } catch (e) { continue; }
+chunks++; decodedBytes += payload.length; flightPayloads.push(payload);
+const before = Object.keys(into).length;
+payload.split('\n').forEach(line => {
+const rm = /^([0-9a-f]+):(.*)$/i.exec(line);
+if (!rm) return;
+try { flightRows[rm[1].toLowerCase()] = JSON.parse(rm[2]); } catch (e) {}
+});
+parseJsonFragments(payload, into);
+const recovered = payload.replace(/\\u003c/gi,'<').replace(/\\u003e/gi,'>').replace(/\\u0026/gi,'&').replace(/\\u0022/gi,'"').replace(/\\u0027/gi,"'");
+if (/<(?:html|body|main|section|div|table|dl|p|span)\b/i.test(recovered)) {
+try {
+const fd = new DOMParser().parseFromString(recovered, 'text/html');
+const fp = parsePhilips(fd);
+Object.keys(fp).forEach(k => { if (!(k in into)) into[k] = fp[k]; });
+} catch (e) {}
 }
-const pairs=recovered.matchAll(/"([^"\\]{2,120})"\s*:\s*"([^"\\]{1,500})"/g);
-for(const p of pairs){
-const k=clean(p[1]),v=clean(p[2]);
-if(k&&v&&/spec|resolution|refresh|display|picture|audio|hdmi|usb|ambilight|power|weight|dimension|screen|tuner|connect|sound|energy|panel|video|processor/i.test(k)&&!(k in into))into[k]=v;
+const pairs = recovered.matchAll(/"([^"\\]{2,120})"\s*:\s*"([^"\\]{1,500})"/g);
+for (const p of pairs) {
+const k = clean(p[1]), v = clean(p[2]);
+if (k && v && /spec|resolution|refresh|display|picture|audio|hdmi|usb|ambilight|power|weight|dimension|screen|tuner|connect|sound|energy|panel|video|processor/i.test(k) && !(k in into)) into[k] = v;
 }
-if(/specification|technicalSpec|technical-spec|Panel resolution|Native refresh rate|Picture\/Display|Tuner\/Reception/i.test(payload)) useful++;
-if(/specification|technicalSpec|technical-spec|Panel resolution|Native refresh rate|Picture\/Display|Tuner\/Reception/i.test(payload)){
-const terms=[/technical[- ]specification/ig,/specification/ig,/Panel resolution/ig,/Native refresh rate/ig,/Picture\/Display/ig,/Tuner\/Reception/ig,/Ambilight/ig,/HDMI/ig];
-const snippets=[];
-for(const re2 of terms){const mm=re2.exec(recovered);if(mm){const at=mm.index;snippets.push(recovered.slice(Math.max(0,at-420),Math.min(recovered.length,at+1100)).replace(/\s+/g,' '));}}
-const rows=recovered.match(/.{0,180}(?:technicalSpec|technical-spec|specification|Panel resolution|Native refresh rate).{0,420}/ig)||[];
-log('[FLIGHT SAMPLE] fieldsAdded='+(Object.keys(into).length-before)+' samples='+snippets.length+' rows='+rows.length+' '+snippets.slice(0,5).join(' || ').slice(0,5200));
+if (/specification|technicalSpec|technical-spec|Panel resolution|Native refresh rate|Picture\/Display|Tuner\/Reception/i.test(payload)) useful++;
+if (/specification|technicalSpec|technical-spec|Panel resolution|Native refresh rate|Picture\/Display|Tuner\/Reception/i.test(payload)) {
+const terms = [/technical[- ]specification/ig,/specification/ig,/Panel resolution/ig,/Native refresh rate/ig,/Picture\/Display/ig,/Tuner\/Reception/ig,/Ambilight/ig,/HDMI/ig];
+const snippets = [];
+for (const re2 of terms) { const mm = re2.exec(recovered); if (mm) { const at = mm.index; snippets.push(recovered.slice(Math.max(0,at-420),Math.min(recovered.length,at+1100)).replace(/\s+/g,' ')); } }
+const rows = recovered.match(/.{0,180}(?:technicalSpec|technical-spec|specification|Panel resolution|Native refresh rate).{0,420}/ig) || [];
+log('[FLIGHT SAMPLE] fieldsAdded=' + (Object.keys(into).length-before) + ' samples=' + snippets.length + ' rows=' + rows.length + ' ' + snippets.slice(0,5).join(' || ').slice(0,5200));
 }
 }
 });
-let refCount=0, resolvedCount=0, flightAdded=0, refSamples=[];
-for(const payload of flightPayloads){
-const refs=payload.match(/"[^"]+"\\s*:\\s*"(\\$[0-9a-f]+(?::[A-Za-z0-9_$-]+)*)"/ig)||[];
-for(const raw of refs){
-const rm=/"(?:[^"]+)"\\s*:\\s*"(\\$[0-9a-f]+(?::[A-Za-z0-9_$-]+)*)"/i.exec(raw); if(!rm)continue;
-const ref=rm[1];refCount++;const resolved=philipsFlightResolve(ref,flightRows,0);
-if(resolved!==ref&&resolved!==undefined){
+let refCount = 0, resolvedCount = 0, flightAdded = 0, refSamples = [];
+for (const payload of flightPayloads) {
+const refs = payload.match(/"[^"]+"\s*:\s*"(\$[0-9a-f]+(?::[A-Za-z0-9_$-]+)*)"/ig) || [];
+for (const raw of refs) {
+const rm = /"(?:[^"]+)"\s*:\s*"(\$[0-9a-f]+(?::[A-Za-z0-9_$-]+)*)"/i.exec(raw);
+if (!rm) continue;
+const ref = rm[1]; refCount++;
+const resolved = philipsFlightResolve(ref, flightRows, 0);
+if (resolved !== ref && resolved !== undefined) {
 resolvedCount++;
-if(refSamples.length<5)refSamples.push(ref+' => '+(Array.isArray(resolved)?'array['+resolved.length+']':typeof resolved==='object'?'object{'+Object.keys(resolved).slice(0,12).join(',')+'}':String(resolved).slice(0,100)));
-flightAdded+=philipsCollectFlightSpecs(philipsExpandFlight(resolved,flightRows,0),into).added;
+if (refSamples.length < 5) refSamples.push(ref + ' => ' + (Array.isArray(resolved) ? 'array['+resolved.length+']' : typeof resolved === 'object' ? 'object{'+Object.keys(resolved).slice(0,12).join(',')+'}' : String(resolved).slice(0,100)));
+flightAdded += philipsCollectFlightSpecs(philipsExpandFlight(resolved, flightRows, 0), into).added;
 }
 }
 }
-log('[FLIGHT SPEC REF] rows='+Object.keys(flightRows).length+' refs='+refCount+' resolved='+resolvedCount+' added='+flightAdded+' '+refSamples.join(' || '));
+log('[FLIGHT SPEC REF] rows=' + Object.keys(flightRows).length + ' refs=' + refCount + ' resolved=' + resolvedCount + ' added=' + flightAdded + ' ' + refSamples.join(' || '));
 return {chunks,decodedBytes,useful,rows:Object.keys(flightRows).length,refs:refCount,resolved:resolvedCount,fields:Object.keys(into).length};
 }
 function grabJson(doc, into) {
