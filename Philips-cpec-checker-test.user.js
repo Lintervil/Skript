@@ -441,7 +441,13 @@ if (!m) return ref;
 let value = rows[m[1].toLowerCase()];
 if (value === undefined) return ref;
 if (m[2]) for (const part of m[2].split(':')) {
-if (typeof value === 'string' && value[0] === '
+if (typeof value === 'string' && value[0] === '$' && !/^\$L/.test(value)) value = philipsFlightResolve(value, rows, depth + 1);
+if (value == null) return undefined;
+// React Flight element tuples are ["$", type, key, props]; ":props" addresses tuple slot 3.
+if (part === 'props' && Array.isArray(value) && value[0] === '$') value = value[3];
+else if (Array.isArray(value) && /^\d+$/.test(part)) value = value[Number(part)];
+else value = value[part];
+}
 if (typeof value === 'string' && value[0] === '$' && !/^\$L/.test(value)) return philipsFlightResolve(value, rows, depth + 1);
 return value;
 }
