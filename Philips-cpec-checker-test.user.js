@@ -498,7 +498,7 @@ try { payload = JSON.parse('"' + m[1] + '"'); } catch (e) { continue; }
 chunks++; decodedBytes += payload.length; flightPayloads.push(payload);
 const before = Object.keys(into).length;
 // Parse Flight row boundaries before decoding the outer string: decoded row values may contain real newlines.
-m[1].split(/(?<!\\\\)\\\\n/).forEach(encodedLine => {
+m[1].split(/(?<!\\)\\n/).forEach(encodedLine => {
 const rm = /^([0-9a-f]+):(.*)$/i.exec(encodedLine);
 if (!rm) return;
 try {
