@@ -595,7 +595,7 @@ const rr = await gmFetch(READER(url), 60000, hdr);
 if(brand==='philips'){log('[READER HTTP] status='+rr.status+' bytes='+(rr.text||'').length);if(rr.text){const d=diagHtml(rr.text);log('[READER HTML] title="'+d.title+'" selectors='+JSON.stringify(d.counts));d.hints.forEach(h=>log('[READER hint] '+h));}}
 if (rr.status === 200 && rr.text) {
 let add = {};
-if (/<html|<div|<p[\s>]/i.test(rr.text.slice(0, 4000))) { const d2 = new DOMParser().parseFromString(rr.text, 'text/html'); add = cfg.parse(d2); grabJson(d2, add); }
+if (/<html|<div|<p[\s>]/i.test(rr.text.slice(0, 4000))) { const d2 = new DOMParser().parseFromString(rr.text, 'text/html'); add = cfg.parse(d2); grabJson(d2, add); if(brand==='philips'){const nd2=grabNextFlight(d2,add);log('[READER NEXT FLIGHT] '+JSON.stringify(nd2));} }
 const rd = parseReader((/<html|<body/i.test(rr.text) ? visibleDocText(new DOMParser().parseFromString(rr.text,'text/html')) : rr.text));
 Object.keys(rd).forEach(k => { if (!(k in add)) add[k] = rd[k]; });
 Object.keys(add).forEach(k => { if (!(k in specs)) specs[k] = add[k]; });
