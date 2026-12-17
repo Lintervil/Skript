@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.3.4
-// @description  v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
+// @version      3.3.5
+// @description  v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
 // @match        https://www.philips-tv.ru/*
@@ -21,6 +21,8 @@
 // @connect      acc.philips.ua
 // @connect      philips.ua
 // @connect      www.philips.ua
+// @connect      acc.philips.ie
+// @connect      philips.ie
 // @connect      r.jina.ai
 // @connect      api.allorigins.win
 // @connect      api.codetabs.com
@@ -479,6 +481,15 @@ doc.querySelectorAll('dt').forEach(dt => {
 const dd = dt.nextElementSibling;
 if (dd && dd.tagName === 'DD') { const n = clean(textOf(dt)), v = clean(textOf(dd)); if (n && v && !(n in s)) s[n] = v; }
 });
+// Philips regional pages may render specifications as ordinary tables or label/value blocks.
+doc.querySelectorAll('table tr').forEach(tr => {
+const cells = [...tr.querySelectorAll('th,td')].map(x => clean(textOf(x))).filter(Boolean);
+if (cells.length >= 2) { const n = cells[0], v = cells.slice(1).join('; '); if (n.length < 120 && v && n !== v && !(n in s)) s[n] = v; }
+});
+doc.querySelectorAll('[class*="specification"], [class*="technical-spec"], [class*="specification-item"], [data-testid*="specification"]').forEach(el => {
+const parts = [...el.querySelectorAll('p,span,div,dt,dd,th,td')].map(x => clean(textOf(x))).filter(Boolean);
+if (parts.length >= 2) { const n = parts[0], v = parts.slice(1).join('; '); if (n.length < 120 && v && n !== v && !(n in s)) s[n] = v; }
+});
 return s;
 }
 const OFF_NAMES = ['размер экрана','диагональ экрана','диагональ экрана (дюймы)','диагональ экрана (в метрической системе)','разрешение','разрешение экрана','разрешение панели','частота обновления экрана','частота обновления','собственная частота обновления','переменная частота обновления','технология dlg','антибликовое покрытие','тип продукта','тип экрана','отображать','цветовой диапазон','управление подсветкой изображения','микро затемнение','микрозатемнение','процессор изображения','система обработки изображений','масштабирование изображения','hdr (расширенный динамический диапазон)','тип hdr','hdr 10+','hdr ремастеринг','ии hdr-ремастеринг','контрастность','угол обзора','усилитель контрастности','улучшение плавности передачи движения','улучшение динамического изображения','умная калибровка','авто калибровка','ии улучшение изображения','улучшение изображения','усилитель цвета','режим режиссер','filmmaker mode™','режим eyecomfort','динамическое отображение тонов','жанр контента (ии)','ai picture pro','qft (быстрая транспортировка кадров)','dolby atmos','звук, следующий за объектом','samsung q-symphony','вых. мощность звука (ср.кв.значение)','выходная мощность','выходная мощность (среднеквадратичная)','тип динамика','система динамиков','аудио','конфигурация динамиков','технология усиления голоса','алгоритм обработки голоса (clear voice pro)','функция адаптивная громкость','режим 360 аудио','управление звуком с ии','кодек','аудио кодек','направленность динамиков','одновременный аудио-выход','операционная система','операционная система (ос)','ос','веб-браузер','поддержка функции multi view','функция «мультивью» (multi view, два вида контента на экране)','поддержка apple airplay','работает с apple airplay','общий доступ к хранилищу','генеративные обои','karaoke микрофон','google cast','режим футбол','приложения для smarttv*','размер памяти (флэш-память)*','интерактивное телевидение','голосовой помощник*','панель управления игрой','поддержка tts','автовключение игрового режима (allm)','allm (режим низкой задержки)','улучшение изображения в играх','улучшение видимости темных сцен','игры с поддержкой переменной частоты обновления (vrr)','vrr (переменная смена кадров)','окружающий звук','ультраширокий обзор в игровом режиме','игровая панель','режим отображения карты мира для minecraft','технология freesync amd','freesync совместимость (amd)','g-sync совместимость (nvidia)','g-sync','оптимизация визуальных эффектов в hdr-играх','автоматический выбор ии настроек для игр','оптимизатор игр с ии','режим hgig','время отклика','цифровое телевещание','цифровое телевидение','аналоговый тюнер','аналоговый тв-прием','разъем для карточки ci','передача данных (data broadcasting)','поддержка приложения tv key','телетекст','телетекст (ttxt)','поддержка hevc','индикация уровня сигнала','электронный телегид','поддержка функции записи программ (pvr)','управление ip адресом','выбор языка','hdmi','hdmi-вход','количество hdmi-подключений','usb','usb-вход','количество usb-накопителей','порт ethernet (lan)','ethernet-вход','цифровой аудиовыход (оптический)','передача цифрового звука (spdif)','антенный вход (наземное/кабельное тв)','вход для антены/кабеля (rf)','сервисный разъем ( rs-232c )','ci слот','ci-слот','wi-fi','беспроводное соединение','поддержка bluetooth','bluetooth','anynet плюс (hdmi-cec)','simplink (hdmi cec)','easylink (hdmi-cec)','hdmi с каналом возврата звука','обратный звуковой канал (hdmi)','hdmi arc','функции hdmi 2.1','функции hdmi','внешний модуль для подключений','устройство беспроводной передачи данных (zero connect box)','дизайн','тип рамки','цвет передней панели','цвета телевидения','тип подставки','дизайн стенда','цвет подставки','режим «картина»','магазин искусства','датчик движения (в режиме «картина»)','блок питания','сетевое питание','питание','энергопотребление (макс.)','класс энергоэффективности','энергетический класс для sdr','энергопотребление (в режиме ожидания)','потребление в режиме ожидания (вт)','потребление энергии в режиме ожидания','потребляемая мощность (типичное значение)','годовое энергопотребление (eu стандарт)','автовыключение питания','функция автоэкономии энергопотребления','функции энергосбережения','датчик освещенности','размеры в упаковке (шxвxг)','размер в упаковке (шxвxг)','упаковочная коробка (ш x в x г)','размеры с подставкой (шxвxг)','размер с подставкой (шxвxг)','телевизор с подставкой (ш x в x г)','размер без подставки (шxвxг)','телевизор без подставки (ш x в x г)','подставка (основная) (шxг)','спецификации vesa','крепление стандарта vesa (шxв)','совместимость с настенным креплением','вес в упаковке','вес, включая упаковку.','вес с подставкой','вес телевизора с подставкой','вес без подставки','вес телевизора без подставки','поддержка крепления без зазора','поддержка опциональных подставок (y20 studio)','поддержка дополнительных рамок (the frame)','инструкция пользователя','совместимость с тонким настенным кронштейном full motion slim (y22)','сетевой кабель','поддержка slimfit cam','модуль zigbee / thread','функции ambilight','версия с подсветкой ambilight','форматы воспроизведения видео','форматы воспроизведения музыки','поддержка форматов субтитров','форматы воспроизведения изображений','улучшение звука','характеристики наушников','звуковой движок','hdmi макс. значение input rate','разрешение - частота обновления'];
@@ -636,9 +647,10 @@ const base = philipsBaseModel(model);
 const candidates = [];
 // Точные официальные карточки Philips для 75MLED810/12.
 if (base === '75mled810') candidates.push(
+'https://acc.philips.ua/ru/c-p/75MLED810_12/qd-miniled-4k-tv',
+'https://acc.philips.ie/c-p/75MLED810_12/qd-miniled-4k-tv',
 'https://www.philips.co.uk/c-p/75MLED810_12/-',
-'https://www.philips.bg/c-p/75MLED810_12/qd-miniled-4k-tv',
-'https://acc.philips.ua/ru/c-p/75MLED810_12/qd-miniled-4k-tv'
+'https://www.philips.bg/c-p/75MLED810_12/qd-miniled-4k-tv'
 );
 if (base === '55oled910') candidates.push('https://www.philips.co.uk/c-p/55OLED910_12/oled-4k-ambilight-tv');
 for (const mv of modelVariants(brand, model)) {
@@ -738,7 +750,7 @@ if (!page.html) return { ok: false, why: 'страница не загрузил
 if (brand === 'philips') {
 const canonical = philipsCanonical(page.html);
 const finalUrl = page.url || url;
-if ((canonical && !philipsProductUrl(canonical, model)) || (!canonical && finalUrl && !/^https?:\/\/(?:www\.)?philips\.(?:co\.uk|com)\/c-p\//i.test(finalUrl))) {
+if ((canonical && !philipsProductUrl(canonical, model)) || (!canonical && finalUrl && !/^https?:\/\/(?:www\.)?(?:philips\.(?:co\.uk|com|bg|ua|ie)|acc\.philips\.(?:ua|ie))\/(?:[a-z]{2}\/)?c-p\//i.test(finalUrl))) {
 if (onStep) onStep('Philips перенаправил запрос на каталог; пробую получить исходную карточку отдельно…');
 const rr = await gmFetch(READER(url), 55000, { 'X-Return-Format': 'html', 'X-Timeout': '28', 'X-Wait-For-Selector': BRAND_CFG.philips.waitSel });
 if (rr.status === 200 && rr.text) {
@@ -753,7 +765,7 @@ return { ok: false, why: 'Philips перенаправляет на катало
 }
 }
 const allowedHosts = [BRAND_CFG[brand].host.replace(/^www\\./, '')];
-if (brand === 'philips') allowedHosts.push('philips.com');
+if (brand === 'philips') allowedHosts.push('philips.com', 'philips.bg', 'philips.ua', 'acc.philips.ua', 'philips.ie', 'acc.philips.ie');
 try { const actualHost = new URL(page.url || url).hostname.replace(/^www\\./, ''); if (!allowedHosts.some(h => actualHost === h || actualHost.endsWith('.' + h))) return { ok: false, why: 'ссылка ведёт не на официальный сайт выбранного бренда', url }; } catch (e) { return { ok: false, why: 'некорректная ссылка на официальную карточку', url }; }
 const specs = await extractSpecs(brand, page, url);
 if (model) { const modelCore = model.toLowerCase().replace(/[^a-z0-9]/g, ''); const pageHay = (decodeUrls(page.html) + ' ' + (page.url || url)).toLowerCase().replace(/[^a-z0-9]/g, ''); if (modelCore.length >= 6 && !pageHay.includes(modelCore)) return { ok: false, why: 'модель на официальной странице не совпадает с моделью товара', url }; }
