@@ -42,7 +42,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const VER = '3.3.6';
+const VER = '3.3.7';
 const FETCH_MS = 22000, OVERALL_MS = 200000, CACHE_TTL = 12 * 3600 * 1000;
 const READER = u => 'https://r.jina.ai/' + u;
 const RELAYS = [
@@ -59,7 +59,7 @@ const t=String(html||'');
 const mt=t.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
 const title=mt ? mt[1].replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,160) : '';
 const counts={};
-['specification-section-item','specification-section-','technical-spec','specification','<table','<tr','<dt','application/ld+json'].forEach(k=>{counts[k]=t.split(k).length-1;});
+['specification-section-item','specification-section-','technical-spec','specification','<table','<tr','<dt','application/ld+json','__next_f','TURBOPACK','Panel resolution','Native refresh rate','Technical Specifications'].forEach(k=>{counts[k]=t.split(k).length-1;});
 const hints=t.split(/\r?\n/).filter(x=>/specification|technicalSpec|TPV_TVP|75MLED810|resolution|refresh rate/i.test(x)).slice(0,10).map(x=>x.replace(/\s+/g,' ').slice(0,200));
 return {bytes:t.length,title,counts,hints};
 }
@@ -411,14 +411,44 @@ const v = o.value || o.val || o.text || o.attributeValue;
 if (typeof n === 'string' && v != null && typeof v !== 'object') { const k = clean(n); if (k && !(k in into)) into[k] = clean(String(v)); }
 Object.values(o).forEach(x => jsonPairs(x, into, d + 1));
 }
+function parseJsonFragments(text, into) {
+const t=String(text||''); let start=-1, depth=0, quoted=false, escaped=false;
+for(let i=0;i<t.length;i++){
+const c=t[i];
+if(quoted){if(escaped) escaped=false; else if(c==='\\') escaped=true; else if(c==='"') quoted=false; continue;}
+if(c==='"'){quoted=true;continue;}
+if(c==='{'){if(depth===0)start=i;depth++;}
+else if(c==='}'&&depth>0){depth--;if(depth===0&&start>=0){const part=t.slice(start,i+1);if(part.length<1000000){try{jsonPairs(JSON.parse(part),into);}catch(e){}}start=-1;}}
+}
+}
+function grabNextFlight(doc, into) {
+let chunks=0, decodedBytes=0, useful=0;
+doc.querySelectorAll('script:not([src])').forEach(sc=>{
+const t=sc.textContent||'';
+if(!/__next_f|TURBOPACK/.test(t))return;
+const re=/self\.__next_f\.push\(\[1,"((?:\\.|[^"\\])*)"\]\)/g;
+let m;
+while((m=re.exec(t))){
+let payload='';try{payload=JSON.parse('"'+m[1]+'"');}catch(e){continue;}
+chunks++;decodedBytes+=payload.length;
+const before=Object.keys(into).length;
+parseJsonFragments(payload,into);
+if(/specification|technicalSpec|Panel resolution|Native refresh rate|Picture\/Display|Tuner\/Reception/i.test(payload)) useful++;
+if(Object.keys(into).length===before){
+const pairs=payload.matchAll(/"([^"\\]{2,100})"\s*:\s*"([^"\\]{1,300})"/g);
+for(const p of pairs){const k=clean(p[1]),v=clean(p[2]);if(k&&v&&/spec|resolution|refresh|display|picture|audio|hdmi|usb|ambilight|power|weight|dimension|screen/i.test(k)&&!(k in into))into[k]=v;}
+}
+}
+});
+return {chunks,decodedBytes,useful,fields:Object.keys(into).length};
+}
 function grabJson(doc, into) {
 doc.querySelectorAll('script[type="application/ld+json"]').forEach(sc => { try { jsonPairs(JSON.parse(sc.textContent || 'null'), into); } catch (e) {} });
 doc.querySelectorAll('script:not([src])').forEach(sc => {
 const t = sc.textContent || '';
 if (t.length < 300 || t.length > 5000000) return;
 if (!/specification|technicalSpec|TPV_TVP|"features"|"attributes"|"specs"/i.test(t)) return;
-const blocks = t.match(/\{[\s\S]*\}/g) || [];
-blocks.forEach(b => { try { jsonPairs(JSON.parse(b), into); } catch (e) {} });
+parseJsonFragments(t,into);
 });
 }
 function parseSamsung(doc) {
@@ -509,9 +539,9 @@ function parseReader(text) {
 const s = {};
 const raw = String(text || '').replace(/\r/g, '');
 raw.split('\n').forEach(line => {
-if (!/\|/.test(line)) return;
+if (!/\|/.test(line) || /TURBOPACK|__next_f|globalThis|self\.|function\s*\(|webpack|sourceMappingURL/i.test(line)) return;
 const c = line.split('|').map(x => clean(x.replace(/\*\*/g, ''))).filter(Boolean);
-if (c.length >= 2 && c[0].length < 90 && !/^[-: ]+$/.test(c[0]) && !(c[0] in s)) s[c[0]] = c.slice(1).join('; ');
+if (c.length >= 2 && c[0].length < 90 && !/^[-: ]+$/.test(c[0]) && !(c[0] in s) && (OFF_SET.has(norm(c[0])) || (c[0].length > 2 && c[0].length < 65 && !/[{};=<>()[\]]/.test(c[0])))) s[c[0]] = c.slice(1).join('; ');
 });
 const lines = raw.split('\n').map(l => clean(l.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[#>*\-\s]+/, '').replace(/\*\*/g, ''))).filter(Boolean);
 for (let i = 0; i < lines.length; i++) {
@@ -537,7 +567,8 @@ const doc = new DOMParser().parseFromString(page.html, 'text/html');
 specs = cfg.parse(doc);
 const domCount=Object.keys(specs).length;
 grabJson(doc, specs);
-if(brand==='philips'){const d=diagHtml(page.html);log('[PARSE DOM] DOM='+domCount+' after embedded JSON='+Object.keys(specs).length+' title="'+d.title+'" selectors='+JSON.stringify(d.counts));}
+if(brand==='philips'){const nd=grabNextFlight(doc,specs);log('[NEXT FLIGHT] '+JSON.stringify(nd));}
+if(brand==='philips'){const d=diagHtml(page.html);log('[PARSE DOM] DOM='+domCount+' after embedded JSON/Next='+Object.keys(specs).length+' title="'+d.title+'" selectors='+JSON.stringify(d.counts));}
 if (brand === 'tcl' && Object.keys(specs).length < 8) {
 const api = doc.querySelector('#product-spec-component[data-api]');
 const p = api && api.getAttribute('data-api');
@@ -545,7 +576,7 @@ if (p) { const r = await gmFetch('https://www.tcl.com' + p, 20000); if (r.status
 }
 if (Object.keys(specs).length < cfg.minSpecs) {
 const before=Object.keys(specs).length;
-const rd = parseReader(page.html.replace(/<[^>]+>/g, '\n'));
+const rd = parseReader((doc.body && (doc.body.innerText || doc.body.textContent)) || '');
 Object.keys(rd).forEach(k => { if (!(k in specs)) specs[k] = rd[k]; });
 if(brand==='philips') log('[PARSE TEXT FALLBACK] before='+before+' found='+Object.keys(rd).length+' after='+Object.keys(specs).length+' fields='+Object.keys(rd).slice(0,15).join(' | '));
 }
@@ -559,7 +590,7 @@ if(brand==='philips'){log('[READER HTTP] status='+rr.status+' bytes='+(rr.text||
 if (rr.status === 200 && rr.text) {
 let add = {};
 if (/<html|<div|<p[\s>]/i.test(rr.text.slice(0, 4000))) { const d2 = new DOMParser().parseFromString(rr.text, 'text/html'); add = cfg.parse(d2); grabJson(d2, add); }
-const rd = parseReader(rr.text.replace(/<[^>]+>/g, '\n'));
+const rd = parseReader((/<html|<body/i.test(rr.text) ? ((new DOMParser().parseFromString(rr.text,'text/html').body||{}).innerText || '') : rr.text));
 Object.keys(rd).forEach(k => { if (!(k in add)) add[k] = rd[k]; });
 Object.keys(add).forEach(k => { if (!(k in specs)) specs[k] = add[k]; });
 log('reader дал +' + Object.keys(add).length + '; итог=' + Object.keys(specs).length + '; поля=' + Object.keys(add).slice(0,30).join(' | '));
