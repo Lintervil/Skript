@@ -413,6 +413,7 @@ if (isYesValue(a)) return has;
 if (isNoValue(a)) return !has;
 return has;
 }
+if (field && field.id === 'fridge_freezer_compartments') { const na = parseAllNumbers(a), nb = parseAllNumbers(b); if (!na.length || !nb.length) return null; return na[na.length - 1] === nb[nb.length - 1]; }
 if (field && field.id === 'warmer_max_temp') {
 const target = parseAllNumbers(a), range = parseAllNumbers(b);
 if (!target.length || !range.length) return null;
@@ -444,8 +445,8 @@ if (field.id === 'mw_soft_door') return /плавн.*открыв|плавн.*з
 if (field.id === 'drawer_push_open') return /открывани.*нажати|нажати/.test(n);
 return isYesValue(a) ? (isYesValue(b) || /да/.test(n) || (field.id === 'warmer_defrost' && /разморажив/.test(n)) || (field.id === 'warmer_temp_timer' && /выбор температур.*времен/.test(n)) || (field.id === 'warmer_keep_warm' && /поддержани.*температур|подогреван/.test(n)) || (field.id === 'coffee_light' && /светодиодн|led|освещен/.test(n))) : null;
 }
-if (field && field.id === 'vacuum_levels') return /3 уровня вакуума/.test(normName(b)) && parseAllNumbers(a)[0] === 3;
-if (field && field.id === 'vacuum_seal_levels') return /3 продолжительност.*запайк/.test(normName(b)) && parseAllNumbers(a)[0] === 3;
+if (field && field.id === 'vacuum_levels') return /3 уровня вакуума/.test(normName(field.namesOff.join(' ') + ' ' + b)) && parseAllNumbers(a)[0] === 3;
+if (field && field.id === 'vacuum_seal_levels') return /3 продолжительност.*запайк/.test(normName(field.namesOff.join(' ') + ' ' + b)) && parseAllNumbers(a)[0] === 3;
 if (field && field.id === 'vacuum_pump_rate') {
 const na = parseFlexibleNumber(a), nb = parseFlexibleNumber(b);
 return na == null || nb == null ? null : Math.abs(na - nb) < 0.001;
