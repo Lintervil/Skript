@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.4.7
+// @version      3.4.8
 // @description  v3.4.1: диагностические фрагменты Next.js Flight логируются независимо от числа найденных полей; v3.4.0: добавлен разбор HTML/текста, сериализованного в Next.js Flight, и диагностические фрагменты; v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -42,7 +42,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const VER = '3.4.7';
+const VER = '3.4.8';
 const FETCH_MS = 22000, OVERALL_MS = 200000, CACHE_TTL = 12 * 3600 * 1000;
 const READER = u => 'https://r.jina.ai/' + u;
 const RELAYS = [
@@ -551,6 +551,20 @@ let specProbe = 'row42='+(!row42?'missing':Array.isArray(row42)?'array['+row42.l
 try {
 const probe = philipsFlightResolve('$42:4:props:content:specification', flightRows, 0);
 specProbe += ' spec='+(!probe?'empty':Array.isArray(probe)?'array['+probe.length+']':typeof probe==='object'?'object{'+Object.keys(probe).slice(0,20).join(',')+'}':String(probe).slice(0,120));
+if (probe && typeof probe === 'object') {
+  const expandedProbe = philipsExpandFlight(probe, flightRows, 0);
+  const seenShape = new Set();
+  const shape = (node, depth) => {
+    if (node == null || typeof node !== 'object') return typeof node === 'string' ? node.slice(0,100) : node;
+    if (seenShape.has(node)) return '[cycle]';
+    seenShape.add(node);
+    if (Array.isArray(node)) return node.slice(0,5).map(x => shape(x, depth + 1));
+    const out = {};
+    Object.keys(node).slice(0,16).forEach(k => { out[k] = depth >= 5 ? (node[k] == null ? null : typeof node[k]) : shape(node[k], depth + 1); });
+    return out;
+  };
+  log('[FLIGHT SPEC SHAPE] ' + JSON.stringify(shape(expandedProbe, 0)).slice(0,6500));
+}
 } catch(e) { specProbe += ' error='+String(e).slice(0,160); }
 log('[FLIGHT SPEC REF] rows=' + Object.keys(flightRows).length + ' refs=' + refCount + ' resolved=' + resolvedCount + ' added=' + flightAdded + ' ' + specProbe + ' ' + refSamples.join(' || '));
 return {chunks,decodedBytes,useful,rows:Object.keys(flightRows).length,refs:refCount,resolved:resolvedCount,fields:Object.keys(into).length};
