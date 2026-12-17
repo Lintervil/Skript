@@ -560,7 +560,7 @@ const u = new URL(url);
 const host = u.hostname.toLowerCase().replace(/^www\./, '');
 if (!['philips.co.uk','philips.com','philips.bg','philips.ua','acc.philips.ua'].includes(host)) return false;
 const path = decodeURIComponent(u.pathname || '').toLowerCase();
-return /^\/c-p\//.test(path) && path.replace(/[^a-z0-9]/g, '').includes(philipsBaseModel(model));
+return /^\/(?:[a-z]{2}\/)?c-p\//.test(path) && path.replace(/[^a-z0-9]/g, '').includes(philipsBaseModel(model));
 } catch (e) { return false; }
 }
 function philipsHtmlIdentifiesModel(html, model) {
