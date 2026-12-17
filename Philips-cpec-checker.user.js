@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.3.1
-// @description  v3.3.1: усилен поиск Philips TV: нормализация артикула с/без /12, reader-повтор при HTML-заглушке и сохранение найденной страницы для последующей загрузки.
+// @version      3.3.2
+// @description  v3.3.2: Philips: не принимает редирект на каталог за карточку; ищет точные product URL, учитывает региональные суффиксы и сообщает о недоступности характеристик отдельно от отсутствия модели.
 // @author       internal
 // @match        https://philips-tv.ru/*
 // @match        https://www.philips-tv.ru/*
@@ -546,30 +546,128 @@ return specs;
 }
 
 /* ==================== ПОИСК КАРТОЧКИ ==================== */
+function philipsBaseModel(model) {
+return String(model || '').trim().replace(/\/(?:12|10|11|13|16)$/i, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+}
+function philipsProductUrl(url, model) {
+try {
+const u = new URL(url);
+const host = u.hostname.toLowerCase().replace(/^www\./, '');
+if (!['philips.co.uk','philips.com'].includes(host)) return false;
+const path = decodeURIComponent(u.pathname || '').toLowerCase();
+return /^\/c-p\//.test(path) && path.replace(/[^a-z0-9]/g, '').includes(philipsBaseModel(model));
+} catch (e) { return false; }
+}
+function philipsCanonical(html) {
+const t = String(html || '');
+const m = t.match(/<link\b[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)/i) ||
+t.match(/<meta\b[^>]*property=["']og:url["'][^>]*content=["']([^"']+)/i) ||
+t.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']canonical["']/i);
+if (!m) return '';
+return m[1].replace(/&amp;/g, '&').replace(/\\u0026/g, '&');
+}
+function philipsProductLinks(html, model) {
+const base = philipsBaseModel(model);
+if (!base) return [];
+const text = decodeUrls(String(html || '')).replace(/&amp;/g, '&');
+const found = [];
+const re = /https?:\/\/(?:www\.)?philips\.(?:co\.uk|com)\/[^\s"'<>)]*|(?:https?:)?\/\/(?:www\.)?philips\.(?:co\.uk|com)\/[^\s"'<>)]*|\/c-p\/[A-Za-z0-9_./%-]+/gi;
+let m;
+while ((m = re.exec(text))) {
+let u = m[0].replace(/[),;]+$/g, '');
+if (u.startsWith('//')) u = 'https:' + u;
+if (u.startsWith('/')) u = 'https://www.philips.co.uk' + u;
+try { u = new URL(u).href; } catch (e) { continue; }
+if (philipsProductUrl(u, model) && !found.includes(u)) found.push(u);
+}
+return found;
+}
+async function verifyPhilipsCandidate(candidate, model, step) {
+if (!philipsProductUrl(candidate, model)) return null;
+const p = await getPage(candidate, true, BRAND_CFG.philips.waitSel);
+if (!p.html) return null;
+const canonical = philipsCanonical(p.html);
+const finalUrl = p.url && !/^https?:\/\/r\. jina\.ai/i.test(p.url) ? p.url : '';
+const target = canonical || (finalUrl && philipsProductUrl(finalUrl, model) ? finalUrl : '');
+const hay = (decodeUrls(p.html) + ' ' + candidate + ' ' + target).toLowerCase().replace(/[^a-z0-9]/g, '');
+if (!hay.includes(philipsBaseModel(model))) return null;
+if (target && philipsProductUrl(target, model)) return target;
+if (finalUrl && !philipsProductUrl(finalUrl, model)) {
+if (step) step('Philips перенаправил карточку в каталог — проверяю исходную товарную ссылку через Reader');
+const rr = await gmFetch(READER(candidate), 55000, { 'X-Return-Format': 'html', 'X-Timeout': '28', 'X-Wait-For-Selector': BRAND_CFG.philips.waitSel });
+if (rr.status === 200 && rr.text) {
+const canon2 = philipsCanonical(rr.text);
+if (canon2 && philipsProductUrl(canon2, model)) return canon2;
+const body = decodeUrls(rr.text).toLowerCase().replace(/[^a-z0-9]/g, '');
+if (body.includes(philipsBaseModel(model)) && /\/c-p\//i.test(rr.text)) return candidate;
+}
+return null;
+}
+if (!finalUrl && /\/c-p\//i.test(p.html)) return candidate;
+return null;
+}
 async function findCard(brand, model, onStep) {
 if (!brand || !BRAND_CFG[brand] || !model || clean(model).length < 5) { log('Поиск отменён: бренд или модель не определены'); return null; }
 const cfg = BRAND_CFG[brand];
 const ck = 'url:' + brand + ':' + model;
-const hit = cGet(ck); if (hit) return hit;
+const hit = cGet(ck);
+if (hit && (brand !== 'philips' || philipsProductUrl(hit, model))) return hit;
 const step = m => { log(m); if (onStep) onStep(m); };
+if (brand === 'philips') {
+const base = philipsBaseModel(model);
+const candidates = [];
+for (const mv of modelVariants(brand, model)) {
+const u = mv.replace('/', '_');
+candidates.push(
+'https://www.philips.co.uk/c-p/' + u + '/',
+'https://www.philips.co.uk/c-p/' + u.toLowerCase() + '/',
+'https://www.philips.co.uk/c-p/' + u + '_12/',
+'https://www.philips.co.uk/c-p/' + u + '_12',
+'https://www.philips.com/c-p/' + u + '/',
+'https://www.philips.com/c-p/' + u + '_12/'
+);
+}
+for (const u of [...new Set(candidates)]) {
+step('Philips: проверяю точную карточку ' + u.replace(/^https?:\/\//, '').slice(0, 76));
+const found = await verifyPhilipsCandidate(u, model, step);
+if (found) { cSet(ck, found); return found; }
+}
+const queries = [...new Set([model, base, base + ' TV', base + ' Philips'])];
+for (const q of queries) {
+for (const u of [
+'https://www.philips.co.uk/c-w/search?q=' + encodeURIComponent(q),
+'https://www.philips.co.uk/search?q=' + encodeURIComponent(q),
+'https://html.duckduckgo.com/html/?q=' + encodeURIComponent('site:philips.co.uk/c-p/ ' + q),
+'https://www.bing.com/search?q=' + encodeURIComponent('site:philips.co.uk/c-p/ ' + q)
+]) {
+step('Philips: ищу точную карточку по запросу ' + q);
+let page = await getPage(u, true, null);
+if (!page.html) continue;
+const links = philipsProductLinks(page.html, model);
+for (const link of links) {
+const found = await verifyPhilipsCandidate(link, model, step);
+if (found) { cSet(ck, found); return found; }
+}
+if (useReader) {
+const rr = await gmFetch(READER(u), 45000, { 'X-Return-Format': 'html' });
+if (rr.status === 200 && rr.text) {
+for (const link of philipsProductLinks(rr.text, model)) {
+const found = await verifyPhilipsCandidate(link, model, step);
+if (found) { cSet(ck, found); return found; }
+}
+}
+}
+}
+}
+step('Philips: точная карточка не подтверждена; каталог не выдаю за модель');
+return null;
+}
 for (const mv of modelVariants(brand, model)) {
 const core = mv.toLowerCase().replace(/[^a-z0-9]/g, '');
 for (const u of (cfg.guess ? cfg.guess(mv) : [])) {
 step('URL: ' + u.replace(/^https?:\/\//, '').slice(0, 74));
-let r = await getPage(u, brand === 'philips', cfg.waitSel);
-let htmlCore = r.html ? decodeUrls(r.html).toLowerCase().replace(/[^a-z0-9]/g, '') : '';
-if (brand === 'philips' && (!r.html || !htmlCore.includes(core)) && useReader) {
-step('Philips: повторяю загрузку карточки через Reader');
-const rr = await gmFetch(READER(u), 55000, { 'X-Return-Format': 'html', 'X-Timeout': '28', 'X-Wait-For-Selector': cfg.waitSel });
-if (rr.status === 200 && rr.text) {
-const rrCore = decodeUrls(rr.text).toLowerCase().replace(/[^a-z0-9]/g, '');
-if (rrCore.includes(core)) {
-r = { html: rr.text, url: rr.finalUrl || u, via: 'reader' };
-htmlCore = rrCore;
-cSet('raw:' + (r.url || u) + '#w', r);
-}
-}
-}
+const r = await getPage(u, false, cfg.waitSel);
+const htmlCore = r.html ? decodeUrls(r.html).toLowerCase().replace(/[^a-z0-9]/g, '') : '';
 if (r.html && core.length >= 6 && htmlCore.includes(core)) { cSet(ck, r.url || u); return r.url || u; }
 }
 }
@@ -610,8 +708,25 @@ let url = manualUrl;
 if (!url) url = await findCard(brand, model, onStep);
 if (!url) return { ok: false, why: 'карточка не найдена — вставьте ссылку вручную' };
 if (onStep) onStep('Читаю характеристики…');
-const page = await getPage(url, true, BRAND_CFG[brand].waitSel);
+let page = await getPage(url, true, BRAND_CFG[brand].waitSel);
 if (!page.html) return { ok: false, why: 'страница не загрузилась', url };
+if (brand === 'philips') {
+const canonical = philipsCanonical(page.html);
+const finalUrl = page.url || url;
+if ((canonical && !philipsProductUrl(canonical, model)) || (!canonical && finalUrl && !/^https?:\\/\\/(?:www\\.)?philips\\.(?:co\\.uk|com)\\/c-p\\//i.test(finalUrl))) {
+if (onStep) onStep('Philips перенаправил запрос на каталог; пробую получить исходную карточку отдельно…');
+const rr = await gmFetch(READER(url), 55000, { 'X-Return-Format': 'html', 'X-Timeout': '28', 'X-Wait-For-Selector': BRAND_CFG.philips.waitSel });
+if (rr.status === 200 && rr.text) {
+const canon2 = philipsCanonical(rr.text);
+if ((canon2 && philipsProductUrl(canon2, model)) || (!canon2 && philipsBaseModel(model) && rr.text.toLowerCase().replace(/[^a-z0-9]/g, '').includes(philipsBaseModel(model)) && /\\/c-p\\//i.test(rr.text))) {
+page = { html: rr.text, url: canon2 || url, via: 'reader' };
+}
+}
+if (!page.html || ((philipsCanonical(page.html) && !philipsProductUrl(philipsCanonical(page.html), model)) || (!philipsCanonical(page.html) && !philipsProductUrl(page.url, model)))) {
+return { ok: false, why: 'Philips перенаправляет на каталог вместо карточки; модель не объявляется отсутствующей, но характеристики с официальной страницы получить не удалось', url };
+}
+}
+}
 const allowedHosts = [BRAND_CFG[brand].host.replace(/^www\\./, '')];
 if (brand === 'philips') allowedHosts.push('philips.com');
 try { const actualHost = new URL(page.url || url).hostname.replace(/^www\\./, ''); if (!allowedHosts.some(h => actualHost === h || actualHost.endsWith('.' + h))) return { ok: false, why: 'ссылка ведёт не на официальный сайт выбранного бренда', url }; } catch (e) { return { ok: false, why: 'некорректная ссылка на официальную карточку', url }; }
