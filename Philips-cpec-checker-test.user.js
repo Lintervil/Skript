@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.4.5
+// @version      3.4.6
 // @description  v3.4.1: диагностические фрагменты Next.js Flight логируются независимо от числа найденных полей; v3.4.0: добавлен разбор HTML/текста, сериализованного в Next.js Flight, и диагностические фрагменты; v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -497,10 +497,14 @@ let payload = '';
 try { payload = JSON.parse('"' + m[1] + '"'); } catch (e) { continue; }
 chunks++; decodedBytes += payload.length; flightPayloads.push(payload);
 const before = Object.keys(into).length;
-payload.split('\n').forEach(line => {
-const rm = /^([0-9a-f]+):(.*)$/i.exec(line);
+// Parse Flight row boundaries before decoding the outer string: decoded row values may contain real newlines.
+m[1].split(/(?<!\\\\)\\\\n/).forEach(encodedLine => {
+const rm = /^([0-9a-f]+):(.*)$/i.exec(encodedLine);
 if (!rm) return;
-try { flightRows[rm[1].toLowerCase()] = JSON.parse(rm[2]); } catch (e) {}
+try {
+const rowText = JSON.parse('"'+rm[2]+'"');
+flightRows[rm[1].toLowerCase()] = JSON.parse(rowText);
+} catch (e) {}
 });
 parseJsonFragments(payload, into);
 const recovered = payload.replace(/\\u003c/gi,'<').replace(/\\u003e/gi,'>').replace(/\\u0026/gi,'&').replace(/\\u0022/gi,'"').replace(/\\u0027/gi,"'");
@@ -541,7 +545,13 @@ flightAdded += philipsCollectFlightSpecs(philipsExpandFlight(resolved, flightRow
 }
 }
 }
-log('[FLIGHT SPEC REF] rows=' + Object.keys(flightRows).length + ' refs=' + refCount + ' resolved=' + resolvedCount + ' added=' + flightAdded + ' ' + refSamples.join(' || '));
+const row42 = flightRows['42'];
+let specProbe = 'row42='+(!row42?'missing':Array.isArray(row42)?'array['+row42.length+']':'type='+typeof row42);
+try {
+const probe = philipsFlightResolve('$42:4:props:content:specification', flightRows, 0);
+specProbe += ' spec='+(!probe?'empty':Array.isArray(probe)?'array['+probe.length+']':typeof probe==='object'?'object{'+Object.keys(probe).slice(0,20).join(',')+'}':String(probe).slice(0,120));
+} catch(e) { specProbe += ' error='+String(e).slice(0,160); }
+log('[FLIGHT SPEC REF] rows=' + Object.keys(flightRows).length + ' refs=' + refCount + ' resolved=' + resolvedCount + ' added=' + flightAdded + ' ' + specProbe + ' ' + refSamples.join(' || '));
 return {chunks,decodedBytes,useful,rows:Object.keys(flightRows).length,refs:refCount,resolved:resolvedCount,fields:Object.keys(into).length};
 }
 function grabJson(doc, into) {
