@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         ASKO: сверка характеристик (russia ↔ official)
 // @namespace    asko-russia.spec-checker
-// @version      2.9.0
-// @description  v2.9.0: ВОССТАНОВЛЕНО сопоставление программ духовки/стирки/сушки по спискам оф. (токены + точные алиасы), нейтральный статус «нет на оф, не нашёл» вместо красного, подсветка совпавшего пункта списка в попапе. Сохранены правки 2.8.0: пар/накипь/телескопы/освещение духовки.
+// @version      2.9.1
+// @description  v2.9.1: Исправлено сопоставление освещения духовки: «2 галогенных» распознаётся как двойная галогенная подсветка. v2.9.0: ВОССТАНОВЛЕНО сопоставление программ духовки/стирки/сушки по спискам оф. (токены + точные алиасы), нейтральный статус «нет на оф, не нашёл» вместо красного, подсветка совпавшего пункта списка в попапе. Сохранены правки 2.8.0: пар/накипь/телескопы/освещение духовки.
 // @author       internal
 // @match        https://asko-russia.ru/*
 // @match        https://www.asko-russia.ru/*
@@ -20,7 +20,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const SCRIPT_VERSION = '2.9.0';
+const SCRIPT_VERSION = '2.9.1';
 const OFFICIAL_ORIGIN = 'https://ru.asko.com';
 const GM_FETCH_TIMEOUT = 12000;
 const OVERALL_TIMEOUT = 45000;
@@ -445,8 +445,11 @@ if (/\/|влево|вправо/.test(String(b))) return isYesValue(a) || /сп�
 return normValue(a, field.id) === normValue(b, field.id);
 }
 if (field && field.id === 'oven_light') {
-const halA = /галоген/.test(String(a)), halB = /галоген/.test(String(b));
-const dblA = /двусторон|двойн/.test(String(a)), dblB = /двусторон|двойн/.test(String(b));
+// Для освещения сравниваем два независимых признака: галогенная технология и двойное исполнение.
+// «2 галогенных» — такой же вариант двойной галогенной подсветки.
+const halA = /галоген|halogen/i.test(String(a)), halB = /галоген|halogen/i.test(String(b));
+const dblRe = /двусторон|двойн|(?:^|\D)2\s*галоген|двух\s+галоген|две\s+галоген/i;
+const dblA = dblRe.test(String(a)), dblB = dblRe.test(String(b));
 if (halA || halB || dblA || dblB) return halA === halB && dblA === dblB;
 }
 if (field && field.id === 'wm_steelseal') return /steel seal|стальн.*уплотн|металлич.*уплотн/i.test(String(a)) === /steel seal|стальн.*уплотн/i.test(String(b));
