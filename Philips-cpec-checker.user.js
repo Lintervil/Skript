@@ -563,11 +563,11 @@ const base = philipsBaseModel(model);
 if (!base) return false;
 const t = String(html || '');
 const parts = [];
-const title = t.match(/<title\\b[^>]*>([\\s\\S]*?)<\\/title>/i);
+const title = t.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
 if (title) parts.push(title[1]);
-const h1 = t.match(/<h1\\b[^>]*>([\\s\\S]*?)<\\/h1>/i);
+const h1 = t.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
 if (h1) parts.push(h1[1]);
-const og = t.match(/<meta\\b[^>]*property=["']og:title["'][^>]*content=["']([^"']+)/i);
+const og = t.match(/<meta\b[^>]*property=["']og:title["'][^>]*content=["']([^"']+)/i);
 if (og) parts.push(og[1]);
 return parts.join(' ').toLowerCase().replace(/&amp;/g, '&').replace(/[^a-z0-9]/g, '').includes(base);
 }
@@ -600,7 +600,7 @@ if (!philipsProductUrl(candidate, model)) return null;
 const p = await getPage(candidate, true, BRAND_CFG.philips.waitSel);
 if (!p.html) return null;
 const canonical = philipsCanonical(p.html);
-const finalUrl = p.url && !/^https?:\/\/r\. jina\.ai/i.test(p.url) ? p.url : '';
+const finalUrl = p.url && !/^https?:\/\/r\.jina\.ai/i.test(p.url) ? p.url : '';
 const target = canonical || (finalUrl && philipsProductUrl(finalUrl, model) ? finalUrl : '');
 const hay = (decodeUrls(p.html) + ' ' + candidate + ' ' + target).toLowerCase().replace(/[^a-z0-9]/g, '');
 if (!hay.includes(philipsBaseModel(model))) return null;
@@ -612,7 +612,7 @@ if (rr.status === 200 && rr.text) {
 const canon2 = philipsCanonical(rr.text);
 if (canon2 && philipsProductUrl(canon2, model)) return canon2;
 const body = decodeUrls(rr.text).toLowerCase().replace(/[^a-z0-9]/g, '');
-if (body.includes(philipsBaseModel(model)) && /\/c-p\//i.test(rr.text)) return candidate;
+if (philipsHtmlIdentifiesModel(rr.text, model) && /\/c-p\//i.test(rr.text)) return candidate;
 }
 return null;
 }
@@ -731,7 +731,7 @@ if (onStep) onStep('Philips перенаправил запрос на ката�
 const rr = await gmFetch(READER(url), 55000, { 'X-Return-Format': 'html', 'X-Timeout': '28', 'X-Wait-For-Selector': BRAND_CFG.philips.waitSel });
 if (rr.status === 200 && rr.text) {
 const canon2 = philipsCanonical(rr.text);
-if ((canon2 && philipsProductUrl(canon2, model)) || (!canon2 && philipsBaseModel(model) && rr.text.toLowerCase().replace(/[^a-z0-9]/g, '').includes(philipsBaseModel(model)) && /\/c-p\//i.test(rr.text))) {
+if ((canon2 && philipsProductUrl(canon2, model)) || (!canon2 && philipsHtmlIdentifiesModel(rr.text, model) && /\/c-p\//i.test(rr.text))) {
 page = { html: rr.text, url: canon2 || url, via: 'reader' };
 }
 }
