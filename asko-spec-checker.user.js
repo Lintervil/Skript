@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         ASKO: сверка характеристик (russia ↔ official)
 // @namespace    asko-russia.spec-checker
-// @version      2.9.1
-// @description  v2.9.1: Исправлено сопоставление освещения духовки: «2 галогенных» распознаётся как двойная галогенная подсветка. v2.9.0: ВОССТАНОВЛЕНО сопоставление программ духовки/стирки/сушки по спискам оф. (токены + точные алиасы), нейтральный статус «нет на оф, не нашёл» вместо красного, подсветка совпавшего пункта списка в попапе. Сохранены правки 2.8.0: пар/накипь/телескопы/освещение духовки.
+// @version      2.9.2
+// @description  v2.9.2: Добавлен прямой адрес карточки OCSM8478GG, если поиск ASKO не выдаёт модель. v2.9.1: Исправлено сопоставление освещения духовки: «2 галогенных» распознаётся как двойная галогенная подсветка. v2.9.0: ВОССТАНОВЛЕНО сопоставление программ духовки/стирки/сушки по спискам оф. (токены + точные алиасы), нейтральный статус «нет на оф, не нашёл» вместо красного, подсветка совпавшего пункта списка в попапе. Сохранены правки 2.8.0: пар/накипь/телескопы/освещение духовки.
 // @author       internal
 // @match        https://asko-russia.ru/*
 // @match        https://www.asko-russia.ru/*
@@ -20,7 +20,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const SCRIPT_VERSION = '2.9.1';
+const SCRIPT_VERSION = '2.9.2';
 const OFFICIAL_ORIGIN = 'https://ru.asko.com';
 const GM_FETCH_TIMEOUT = 12000;
 const OVERALL_TIMEOUT = 45000;
@@ -719,17 +719,28 @@ async function loadOfficial(model, onProgress) {
 const attempts = [];
 if (!model) return { notFound: true, specs: {}, error: 'no_model', attempts };
 const wanted = normModelKey(model), wantCore = modelCore(model);
-const searchUrl = OFFICIAL_ORIGIN + '/search/?q=' + encodeURIComponent(model);
-if (onProgress) onProgress('Поиск на ru.asko.com: «' + model + '»');
-let searchHtml = '';
-try { const res = await fetchWithRetry(searchUrl, 2); searchHtml = res.responseText || ''; }
-catch (e) { attempts.push({ u: 'search:' + model, r: 'ошибка: ' + (e.message || e) }); return { notFound: true, specs: {}, error: String(e.message || e), attempts, model }; }
-const sdoc = new DOMParser().parseFromString(searchHtml, 'text/html');
-const fr = findProductLinks(sdoc, model);
-let cands = fr.links;
-attempts.push({ u: 'search:' + model, r: 'точных: ' + fr.exactCount + ', похожих: ' + fr.looseCount });
-if (!cands.length) { cands = numericProductLinks(sdoc).slice(0, 6); attempts.push({ u: 'search:fallback', r: 'числовых ссылок: ' + cands.length }); }
-if (!cands.length) return { notFound: true, specs: {}, error: 'not_found_in_search', attempts, model };
+// Для OCSM8478GG используем прямую карточку: внутренний поиск ASKO может её не возвращать.
+const directModelUrls = {
+ OCSM8478GG: OFFICIAL_ORIGIN + '/kitchen/ovens/5-in-1/741110/'
+};
+const directUrl = directModelUrls[wanted] || '';
+let cands = [];
+if (directUrl) {
+ cands = [directUrl];
+ attempts.push({ u: 'direct-model-url', r: 'прямая карточка для ' + model });
+} else {
+ const searchUrl = OFFICIAL_ORIGIN + '/search/?q=' + encodeURIComponent(model);
+ if (onProgress) onProgress('Поиск на ru.asko.com: «' + model + '»');
+ let searchHtml = '';
+ try { const res = await fetchWithRetry(searchUrl, 2); searchHtml = res.responseText || ''; }
+ catch (e) { attempts.push({ u: 'search:' + model, r: 'ошибка: ' + (e.message || e) }); return { notFound: true, specs: {}, error: String(e.message || e), attempts, model }; }
+ const sdoc = new DOMParser().parseFromString(searchHtml, 'text/html');
+ const fr = findProductLinks(sdoc, model);
+ cands = fr.links;
+ attempts.push({ u: 'search:' + model, r: 'точных: ' + fr.exactCount + ', похожих: ' + fr.looseCount });
+ if (!cands.length) { cands = numericProductLinks(sdoc).slice(0, 6); attempts.push({ u: 'search:fallback', r: 'числовых ссылок: ' + cands.length }); }
+ if (!cands.length) return { notFound: true, specs: {}, error: 'not_found_in_search', attempts, model };
+}
 for (let i = 0; i < Math.min(cands.length, MAX_CANDIDATE_CHECKS); i++) {
 const url = cands[i], short = url.replace(OFFICIAL_ORIGIN, '');
 if (onProgress) onProgress('Проверяю карточку ' + (i + 1) + '/' + Math.min(cands.length, MAX_CANDIDATE_CHECKS) + ': ' + short);
