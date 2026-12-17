@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.4.2
+// @version      3.4.3
 // @description  v3.4.1: диагностические фрагменты Next.js Flight логируются независимо от числа найденных полей; v3.4.0: добавлен разбор HTML/текста, сериализованного в Next.js Flight, и диагностические фрагменты; v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -42,7 +42,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const VER = '3.4.2';
+const VER = '3.4.3';
 const FETCH_MS = 22000, OVERALL_MS = 200000, CACHE_TTL = 12 * 3600 * 1000;
 const READER = u => 'https://r.jina.ai/' + u;
 const RELAYS = [
@@ -823,7 +823,15 @@ async function loadOfficial(brand, model, manualUrl, onStep) {
 if (!brand || !BRAND_CFG[brand]) return { ok: false, why: 'не удалось надёжно определить бренд' };
 if (!manualUrl && (!model || clean(model).length < 5)) return { ok: false, why: 'модель не определена — поиск остановлен, чтобы не выбрать чужой телевизор' };
 const ck = 'off:v3:' + brand + ':' + (manualUrl || model);
-const hit = cGet(ck); if (hit && (brand !== 'philips' || philipsProductUrl(hit.url, model))) return hit;
+const hit = cGet(ck);
+if (hit && (brand !== 'philips' || philipsProductUrl(hit.url, model))) {
+  if (brand === 'philips') {
+    const entries = Object.entries(hit.specs || {}).slice(0, 30).map(([k,v]) => k+'='+String(v).slice(0,180));
+    log('[CACHE HIT] key='+ck+' url='+(hit.url||'')+' fields='+Object.keys(hit.specs||{}).length+' sample='+entries.join(' || ').slice(0,5200));
+    return Object.assign({}, hit, { _cacheHit: true, _cacheKey: ck });
+  }
+  return hit;
+}
 let url = manualUrl;
 if (!url) url = await findCard(brand, model, onStep);
 if (!url) return { ok: false, why: 'карточка не найдена — вставьте ссылку вручную' };
@@ -855,7 +863,7 @@ const specs = await extractSpecs(brand, page, url);
 if(brand==='philips') log('[LOAD RESULT] fields='+Object.keys(specs).length+' '+Object.keys(specs).slice(0,60).join(' | '));
 if (model) { const modelCore = model.toLowerCase().replace(/[^a-z0-9]/g, ''); const pageHay = (decodeUrls(page.html) + ' ' + (page.url || url)).toLowerCase().replace(/[^a-z0-9]/g, ''); if (modelCore.length >= 6 && !pageHay.includes(modelCore)) return { ok: false, why: 'модель на официальной странице не совпадает с моделью товара', url }; }
 if (Object.keys(specs).length < 4) return { ok: false, why: 'характеристики не распознаны (' + Object.keys(specs).length + ')', url };
-const data = { ok: true, url: page.url || url, brand, specs };
+const data = { ok: true, url: page.url || url, brand, specs, _cacheHit: false, _source: page.via || 'direct', _cacheKey: ck };
 cSet(ck, data);
 return data;
 }
@@ -1402,6 +1410,11 @@ loadOfficial(brand || 'samsung', model, manualUrl, step),
 new Promise(res => setTimeout(() => res({ ok: false, why: 'таймаут поиска' }), OVERALL_MS))
 ]);
 log('[TRACE] runNow: loadOfficial settled ok='+!!official.ok+' why='+(official.why||''));
+log('[RESULT DETAIL] url='+(official.url||'')+' cacheHit='+(official._cacheHit===true)+' source='+(official._source||'unknown')+' cacheKey='+(official._cacheKey||'')+' fields='+Object.keys(official.specs||{}).length);
+if (brand === 'philips') {
+  const sample = Object.entries(official.specs || {}).slice(0,30).map(([k,v]) => k+'='+String(v).replace(/\\s+/g,' ').slice(0,180));
+  log('[RESULT FIELDS] '+(sample.join(' || ') || '(no fields)').slice(0,5200));
+}
 } catch (e) {
 log('[RUN ERROR] loadOfficial: '+String(e && e.stack || e));
 official = { ok: false, why: String(e && e.message || e) };
