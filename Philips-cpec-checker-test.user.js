@@ -332,8 +332,8 @@ const cGet = k => { try { const o = JSON.parse(GM_getValue('pt3_' + k, 'null'));
 const cSet = (k, d) => { try { GM_setValue('pt3_' + k, JSON.stringify({ t: Date.now(), d })); } catch (e) {} };
 function philipsNotFoundHtml(html) {
 const t = String(html || '');
-const title = (t.match(/<title\\b[^>]*>([\\s\\S]*?)<\\/title>/i) || [,''])[1];
-return /web\\.pages\\.notfound\\.title|page not found|404 not found/i.test(title) || /web\\.pages\\.notfound\\.title/i.test(t.slice(0, 30000));
+const title = (t.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i) || [,''])[1];
+return /web\.pages\.notfound\.title|page not found|404 not found/i.test(title) || /web\.pages\.notfound\.title/i.test(t.slice(0, 30000));
 }
 async function getPage(url, deep, waitSel) {
 const ck = 'raw:' + url + (waitSel ? '#w' : '');
