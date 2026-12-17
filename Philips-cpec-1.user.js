@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips CPEC Parser 1 — диагностический парсер
 // @namespace    https://asko-russia.ru/
-// @version      0.3.0
+// @version      0.4.0
 // @description  Отдельный тестовый сборщик характеристик Philips и карточки нашего сайта.
 // @match        *://*/*
 // @grant        GM_setClipboard
@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.3.0';
+  const VERSION = '0.4.0';
 
   function clean(value) {
     return String(value == null ? '' : value)
@@ -74,28 +74,37 @@
     return records;
   }
 
-  function parsePhilips(doc) {
+  function parsePhilips(doc, trace = {}) {
     const records = [];
     const seen = new Set();
+    const stats = { labelsFound: 0, rowsFound: 0, valueNodesFound: 0, emptyLabels: 0, emptyValues: 0, parsedByTestId: 0, parsedByDl: 0 };
+    const samples = [];
+    const labels = Array.from(doc.querySelectorAll('p[data-testid^="specification-section-item"]'));
+    stats.labelsFound = labels.length;
 
-    // В актуальной разметке значение находится во вложенном div после label.
-    // Не полагаемся на конкретный хеш-класс React: сначала ищем ближайшую строку,
-    // затем перебираем соседние элементы и контейнеры строки.
-    doc.querySelectorAll('p[data-testid^="specification-section-item"]').forEach(label => {
+    labels.forEach(label => {
       const row = label.closest('[class*="_1l2gnmq7"]') || label.parentElement;
+      if (row) stats.rowsFound++;
       let valueBox = label.nextElementSibling;
-      if (!valueBox && row) {
-        valueBox = Array.from(row.children).find(node => node !== label && /^(DIV|P|SPAN)$/.test(node.tagName));
-      }
+      if (!valueBox && row) valueBox = Array.from(row.children).find(node => node !== label && /^(DIV|P|SPAN)$/.test(node.tagName));
       if (!valueBox && row) valueBox = row.querySelector(':scope > div, :scope > p, :scope > span');
-      if (!valueBox) return;
-
+      if (valueBox) stats.valueNodesFound++;
+      const name = elementText(label);
+      const value = elementText(valueBox);
+      if (!name) stats.emptyLabels++;
+      if (!value) stats.emptyValues++;
       const section = label.closest('section[data-testid^="specification-section-"]');
       const heading = section && section.querySelector('h2 button p, h2');
-      addRecord(records, seen, elementText(label), elementText(valueBox), elementText(heading), 'philips-testid');
+      const before = records.length;
+      addRecord(records, seen, name, value, elementText(heading), 'philips-testid');
+      if (records.length > before) stats.parsedByTestId++;
+      if (samples.length < 5) samples.push({
+        testid: label.getAttribute('data-testid'), label: name.slice(0, 100), value: value.slice(0, 140),
+        rowTag: row && row.tagName, rowClass: row && String(row.className || '').slice(0, 160),
+        nextTag: label.nextElementSibling && label.nextElementSibling.tagName, sectionFound: !!section
+      });
     });
 
-    // Резерв: строки внутри секций, даже если внутренний CSS-класс изменился.
     if (records.length < 5) {
       doc.querySelectorAll('section[data-testid^="specification-section-"]').forEach(section => {
         const group = elementText(section.querySelector('h2 button p, h2'));
@@ -106,28 +115,58 @@
         });
       });
     }
-
-    // Дополнительные стандартные пары dl/dt/dd.
     doc.querySelectorAll('dt').forEach(dt => {
       const dd = dt.nextElementSibling;
-      if (dd && dd.tagName === 'DD') addRecord(records, seen, elementText(dt), elementText(dd), '', 'philips-dl');
+      if (dd && dd.tagName === 'DD') {
+        const before = records.length;
+        addRecord(records, seen, elementText(dt), elementText(dd), '', 'philips-dl');
+        if (records.length > before) stats.parsedByDl++;
+      }
     });
+    trace.stats = stats;
+    trace.samples = samples;
     return records;
   }
 
-  function getDiagnostics(doc) {
-    const sections = doc.querySelectorAll('section[data-testid^="specification-section-"]').length;
-    const items = doc.querySelectorAll('p[data-testid^="specification-section-item"]').length;
-    const roots = doc.querySelectorAll('[data-testid="specification-sections"]').length;
-    const jsonScripts = Array.from(doc.querySelectorAll('script[type="application/ld+json"], script#__NEXT_DATA__, script[type="application/json"]'));
-    const specScripts = jsonScripts.filter(script => /specification|technical|feature/i.test(script.textContent || '')).length;
-    const bodyTextLength = (doc.body && doc.body.innerText || '').trim().length;
-    let status = 'markup-not-found';
-    if (items) status = 'markup-found';
-    else if (sections) status = 'sections-without-items';
-    else if (specScripts) status = 'possible-specs-in-json';
-    else if (bodyTextLength < 300) status = 'page-not-loaded-or-empty';
-    return { status, specificationRoots: roots, specificationSections: sections, specificationItems: items, jsonScripts: jsonScripts.length, jsonScriptsWithSpecHints: specScripts, bodyTextLength, readyState: doc.readyState };
+  function getDiagnostics(doc, ourRecords, philipsRecords, trace, retry) {
+    const selectors = {
+      specificationRoot: '[data-testid="specification-sections"]',
+      anySpecificationTestId: '[data-testid*="specification"]',
+      specificationSections: 'section[data-testid^="specification-section-"]',
+      specificationItems: 'p[data-testid^="specification-section-item"]',
+      anyTestId: '[data-testid]',
+      definitionTerms: 'dt',
+      jsonLd: 'script[type="application/ld+json"]',
+      nextData: 'script#__NEXT_DATA__',
+      appRoots: '#__next, #root, [data-reactroot]'
+    };
+    const selectorCounts = {};
+    Object.entries(selectors).forEach(([key, selector]) => { selectorCounts[key] = doc.querySelectorAll(selector).length; });
+    const jsonScripts = Array.from(doc.querySelectorAll('script')).filter(x =>
+      /application\/(?:ld\+json|json)/i.test(x.type || '') || x.id === '__NEXT_DATA__'
+    );
+    const jsonHints = jsonScripts.map((script, index) => {
+      const content = script.textContent || '';
+      const hints = ['specification', 'technical', 'feature', 'product', 'model'].filter(word => content.toLowerCase().includes(word));
+      return { index, id: script.id || '', type: script.type || '', length: content.length, hints };
+    }).filter(x => x.hints.length).slice(0, 10);
+    const bodyText = (doc.body && doc.body.innerText || '').trim();
+    const html = doc.documentElement && doc.documentElement.outerHTML || '';
+    let status = 'philips-markup-absent';
+    if (philipsRecords.length) status = 'parsed';
+    else if (selectorCounts.specificationItems) status = 'labels-found-values-not-parsed';
+    else if (selectorCounts.specificationSections) status = 'sections-found-items-absent';
+    else if (selectorCounts.anySpecificationTestId) status = 'specification-markup-changed';
+    else if (jsonHints.length) status = 'possible-data-in-json';
+    else if (bodyText.length < 300) status = 'page-empty-or-blocked';
+    else if (/captcha|access denied|robot|forbidden/i.test(bodyText)) status = 'blocked-or-captcha';
+    return {
+      status, retry, url: location.href, hostname: location.hostname, title: doc.title || '',
+      readyState: doc.readyState, contentType: doc.contentType || '', bodyTextLength: bodyText.length,
+      htmlLength: html.length, selectorCounts, ourSiteRecords: ourRecords.length, philipsRecords: philipsRecords.length,
+      jsonScriptCount: jsonScripts.length, jsonHints, parseStages: trace.stats || {}, samples: trace.samples || [],
+      bodyPreview: bodyText.slice(0, 500)
+    };
   }
 
   function detectPage(ourCount, philipsCount) {
@@ -150,7 +189,9 @@
   function buildResult(doc = document, retry = 0) {
     // Обе структуры проверяются независимо от домена текущей страницы.
     const ourRecords = parseOurSite(doc);
-    const philipsRecords = parsePhilips(doc);
+    const trace = {};
+    const philipsRecords = parsePhilips(doc, trace);
+    const diagnostics = getDiagnostics(doc, ourRecords, philipsRecords, trace, retry);
     const pageType = detectPage(ourRecords.length, philipsRecords.length);
     const records = ourRecords.concat(philipsRecords);
 
@@ -158,8 +199,9 @@
       parser: 'Philips CPEC Parser 1',
       version: VERSION,
       pageType,
+      diagnostics,
       url: location.href,
-      title: clean(document.querySelector('h1')?.textContent || document.title),
+      title: clean(doc.querySelector('h1')?.textContent || doc.title),
       model: (location.href.match(/(?:c-p\/)?([0-9]{2,3}[a-z0-9]+[_/-]?[0-9]{0,2})/i) || [])[1] || '',
       counts: { ourSite: ourRecords.length, philips: philipsRecords.length, total: records.length },
       ourSite: { count: ourRecords.length, records: ourRecords, grouped: groupRecords(ourRecords) },
@@ -184,7 +226,7 @@
     info.style.cssText = 'color:#555;margin-bottom:6px;overflow-wrap:anywhere;';
     const diagnostics = document.createElement('div');
     const d = result.diagnostics || {};
-    diagnostics.textContent = 'Диагностика: ' + (d.status || 'n/a') + ' · секций: ' + (d.specificationSections || 0) + ' · строк: ' + (d.specificationItems || 0) + ' · JSON: ' + (d.jsonScriptsWithSpecHints || 0) + ' · попытка: ' + (d.retry || 0);
+    diagnostics.textContent = 'Этап: ' + (d.status || 'n/a') + ' · секций: ' + (((d.selectorCounts || {}).specificationSections) || 0) + ' · меток: ' + (((d.selectorCounts || {}).specificationItems) || 0) + ' · узлов значений: ' + ((d.parseStages || {}).valueNodesFound || 0) + ' · попытка: ' + (d.retry || 0);
     diagnostics.style.cssText = 'font-size:11px;color:#666;margin-bottom:8px;overflow-wrap:anywhere;';
     const counts = document.createElement('div');
     counts.style.cssText = 'display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin:10px 0;';
@@ -221,13 +263,27 @@
     close.style.cssText = 'padding:7px 10px;cursor:pointer;';
     close.addEventListener('click', () => panel.remove());
     actions.append(copy, close);
-    panel.append(heading, info, diagnostics, counts, preview, actions);
+    const logPreview = document.createElement('pre');
+    logPreview.textContent = JSON.stringify(d, null, 2);
+    logPreview.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:190px;overflow:auto;background:#fff8e8;padding:8px;border-radius:6px;font-size:10px;';
+    logPreview.hidden = true;
+    const toggleLog = document.createElement('button');
+    toggleLog.textContent = 'Показать подробный лог';
+    toggleLog.style.cssText = 'padding:6px 9px;cursor:pointer;margin-top:8px;';
+    toggleLog.addEventListener('click', () => { logPreview.hidden = !logPreview.hidden; toggleLog.textContent = logPreview.hidden ? 'Показать подробный лог' : 'Скрыть подробный лог'; });
+    panel.append(heading, info, diagnostics, counts, preview, toggleLog, logPreview, actions);
     document.body.append(panel);
   }
 
   let result = buildResult(document, 0);
   window.PhilipsCpecParser1 = { buildResult, parseOurSite, parsePhilips, getDiagnostics, get result() { return result; } };
-  console.info('[Philips CPEC Parser 1]', result);
+  console.group('[Philips CPEC Parser 1] Подробная диагностика');
+  console.info('Итоговый результат:', result);
+  console.table(result.diagnostics.selectorCounts);
+  console.info('Этапы парсинга:', result.diagnostics.parseStages);
+  console.info('Примеры найденных DOM-элементов:', result.diagnostics.samples);
+  console.info('JSON с признаками характеристик:', result.diagnostics.jsonHints);
+  console.groupEnd();
   showPanel(result);
 
   // Philips часто дорисовывает спецификации после document-idle (React/hydration).
@@ -242,7 +298,12 @@
       result = next;
       window.PhilipsCpecParser1.result = result;
       if (changed || index === retryDelays.length - 1) {
-        console.info('[Philips CPEC Parser 1] повторная проверка', result);
+        console.group('[Philips CPEC Parser 1] Повторная проверка #' + (index + 1));
+        console.info('Итог:', result);
+        console.table(result.diagnostics.selectorCounts);
+        console.info('Этапы парсинга:', result.diagnostics.parseStages);
+        console.info('Примеры DOM:', result.diagnostics.samples);
+        console.groupEnd();
         showPanel(result);
       }
     }, delay);
