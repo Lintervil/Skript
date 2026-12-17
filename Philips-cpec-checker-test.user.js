@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.3.5
+// @version      3.3.6
 // @description  v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -42,7 +42,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const VER = '3.3.1';
+const VER = '3.3.6';
 const FETCH_MS = 22000, OVERALL_MS = 200000, CACHE_TTL = 12 * 3600 * 1000;
 const READER = u => 'https://r.jina.ai/' + u;
 const RELAYS = [
@@ -53,7 +53,17 @@ u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u)
 let useReader = GM_getValue('pt_reader', true);
 let showTr = GM_getValue('pt_tr', true);
 const LOG = [];
-const log = m => { LOG.push(m); if (LOG.length > 80) LOG.shift(); };
+const log = m => { LOG.push('[' + new Date().toLocaleTimeString() + '] ' + String(m)); if (LOG.length > 300) LOG.shift(); };
+function diagHtml(html) {
+const t=String(html||'');
+const mt=t.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+const title=mt ? mt[1].replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,160) : '';
+const counts={};
+['specification-section-item','specification-section-','technical-spec','specification','<table','<tr','<dt','application/ld+json'].forEach(k=>{counts[k]=t.split(k).length-1;});
+const hints=t.split(/\r?\n/).filter(x=>/specification|technicalSpec|TPV_TVP|75MLED810|resolution|refresh rate/i.test(x)).slice(0,10).map(x=>x.replace(/\s+/g,' ').slice(0,200));
+return {bytes:t.length,title,counts,hints};
+}
+function diagnosticReport(){return ['PHILIPS TV CHECKER DIAGNOSTICS','Page: '+location.href,'Time: '+new Date().toISOString(),'Version: '+VER,'Reader: '+useReader,'','LOG:',...LOG].join('\n');}
 
 /* ==================== УТИЛИТЫ ==================== */
 const clean = s => String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
@@ -325,6 +335,7 @@ const ck = 'raw:' + url + (waitSel ? '#w' : '');
 const hit = cGet(ck); if (hit) return hit;
 const one = async (u, tag, ms, hdr) => {
 const r = await gmFetch(u, ms, hdr);
+if (/philips/i.test(url) || /philips/i.test(u)) { log('[HTTP '+tag+'] status='+r.status+' bytes='+(r.text||'').length+' requested='+u.slice(0,180)+' final='+(r.finalUrl||'—')); if(r.text){const d=diagHtml(r.text);log('[HTML '+tag+'] title="'+d.title+'" selectors='+JSON.stringify(d.counts));d.hints.slice(0,5).forEach(h=>log('[HTML hint] '+h));} }
 if (r.status === 200 && r.text && r.text.length > 400) return { html: r.text, url: r.finalUrl || url, via: tag };
 if (r.status === 404) return { nf: 1 };
 return null;
@@ -519,19 +530,24 @@ return s;
 async function extractSpecs(brand, page, url) {
 const cfg = BRAND_CFG[brand];
 let specs = {};
+if(brand==='philips') log('[PARSE INPUT] via='+(page.via||'?')+' url='+(page.url||url)+' bytes='+(page.html||'').length);
 const isHtml = /<html|<!doctype|<div|<p[\s>]/i.test(page.html.slice(0, 5000));
 if (isHtml) {
 const doc = new DOMParser().parseFromString(page.html, 'text/html');
 specs = cfg.parse(doc);
+const domCount=Object.keys(specs).length;
 grabJson(doc, specs);
+if(brand==='philips'){const d=diagHtml(page.html);log('[PARSE DOM] DOM='+domCount+' after embedded JSON='+Object.keys(specs).length+' title="'+d.title+'" selectors='+JSON.stringify(d.counts));}
 if (brand === 'tcl' && Object.keys(specs).length < 8) {
 const api = doc.querySelector('#product-spec-component[data-api]');
 const p = api && api.getAttribute('data-api');
 if (p) { const r = await gmFetch('https://www.tcl.com' + p, 20000); if (r.status === 200 && r.text) { try { jsonPairs(JSON.parse(r.text), specs); log('✓ TCL data-api'); } catch (e) {} } }
 }
 if (Object.keys(specs).length < cfg.minSpecs) {
+const before=Object.keys(specs).length;
 const rd = parseReader(page.html.replace(/<[^>]+>/g, '\n'));
 Object.keys(rd).forEach(k => { if (!(k in specs)) specs[k] = rd[k]; });
+if(brand==='philips') log('[PARSE TEXT FALLBACK] before='+before+' found='+Object.keys(rd).length+' after='+Object.keys(specs).length+' fields='+Object.keys(rd).slice(0,15).join(' | '));
 }
 } else specs = parseReader(page.html);
 if (Object.keys(specs).length < cfg.minSpecs && useReader && page.via !== 'reader') {
@@ -539,25 +555,29 @@ log('мало полей (' + Object.keys(specs).length + ') → reader+wait');
 const hdr = { 'X-Return-Format': 'html', 'X-Timeout': '28' };
 if (cfg.waitSel) hdr['X-Wait-For-Selector'] = cfg.waitSel;
 const rr = await gmFetch(READER(url), 60000, hdr);
+if(brand==='philips'){log('[READER HTTP] status='+rr.status+' bytes='+(rr.text||'').length);if(rr.text){const d=diagHtml(rr.text);log('[READER HTML] title="'+d.title+'" selectors='+JSON.stringify(d.counts));d.hints.forEach(h=>log('[READER hint] '+h));}}
 if (rr.status === 200 && rr.text) {
 let add = {};
 if (/<html|<div|<p[\s>]/i.test(rr.text.slice(0, 4000))) { const d2 = new DOMParser().parseFromString(rr.text, 'text/html'); add = cfg.parse(d2); grabJson(d2, add); }
 const rd = parseReader(rr.text.replace(/<[^>]+>/g, '\n'));
 Object.keys(rd).forEach(k => { if (!(k in add)) add[k] = rd[k]; });
 Object.keys(add).forEach(k => { if (!(k in specs)) specs[k] = add[k]; });
-log('reader дал +' + Object.keys(add).length);
+log('reader дал +' + Object.keys(add).length + '; итог=' + Object.keys(specs).length + '; поля=' + Object.keys(add).slice(0,30).join(' | '));
 }
 }
 if (brand === 'philips' && Object.keys(specs).length < cfg.minSpecs) {
 const alt = url.replace(/\/?$/, '') + '/specifications';
 log('Philips: пробую /specifications');
 const p2 = await getPage(alt, true, cfg.waitSel);
+log('[ALT SPEC] url='+alt+' via='+(p2.via||'—')+' err='+!!p2.err+' 404='+!!p2.nf+' bytes='+(p2.html||'').length);
 if (p2.html) {
 const d3 = new DOMParser().parseFromString(p2.html, 'text/html');
 const a3 = parsePhilips(d3); grabJson(d3, a3);
 Object.keys(a3).forEach(k => { if (!(k in specs)) specs[k] = a3[k]; });
+log('[ALT SPEC PARSE] fields='+Object.keys(a3).length+' '+Object.keys(a3).slice(0,25).join(' | ')+'; total='+Object.keys(specs).length);
+} else log('[ALT SPEC] no HTML returned');
 }
-}
+log('[PARSE FINAL] total='+Object.keys(specs).length+' fields='+Object.keys(specs).slice(0,60).join(' | '));
 return specs;
 }
 
@@ -745,6 +765,7 @@ let url = manualUrl;
 if (!url) url = await findCard(brand, model, onStep);
 if (!url) return { ok: false, why: 'карточка не найдена — вставьте ссылку вручную' };
 if (onStep) onStep('Читаю характеристики…');
+if(brand==='philips') log('[LOAD] official URL='+url);
 let page = await getPage(url, true, BRAND_CFG[brand].waitSel);
 if (!page.html) return { ok: false, why: 'страница не загрузилась', url };
 if (brand === 'philips') {
@@ -768,6 +789,7 @@ const allowedHosts = [BRAND_CFG[brand].host.replace(/^www\\./, '')];
 if (brand === 'philips') allowedHosts.push('philips.com', 'philips.bg', 'philips.ua', 'acc.philips.ua', 'philips.ie', 'acc.philips.ie');
 try { const actualHost = new URL(page.url || url).hostname.replace(/^www\\./, ''); if (!allowedHosts.some(h => actualHost === h || actualHost.endsWith('.' + h))) return { ok: false, why: 'ссылка ведёт не на официальный сайт выбранного бренда', url }; } catch (e) { return { ok: false, why: 'некорректная ссылка на официальную карточку', url }; }
 const specs = await extractSpecs(brand, page, url);
+if(brand==='philips') log('[LOAD RESULT] fields='+Object.keys(specs).length+' '+Object.keys(specs).slice(0,60).join(' | '));
 if (model) { const modelCore = model.toLowerCase().replace(/[^a-z0-9]/g, ''); const pageHay = (decodeUrls(page.html) + ' ' + (page.url || url)).toLowerCase().replace(/[^a-z0-9]/g, ''); if (modelCore.length >= 6 && !pageHay.includes(modelCore)) return { ok: false, why: 'модель на официальной странице не совпадает с моделью товара', url }; }
 if (Object.keys(specs).length < 4) return { ok: false, why: 'характеристики не распознаны (' + Object.keys(specs).length + ')', url };
 const data = { ok: true, url: page.url || url, brand, specs };
@@ -1201,11 +1223,12 @@ setBody('<div class="pt-meta"><b>' + esc(R.title) + '</b></div>' +
 '<div class="pt-src-head" data-c="all" style="border-top:1px solid #11303c"><span>Все поля</span><span>' + R.rows.length + '</span></div><div data-b="all" style="display:none">' + tableHtml(R.rows, true) + '</div>'
 : '<div style="padding:12px 15px"><div class="pt-warn">' + esc((off && off.why) || 'нет данных') + '</div></div>') + '</div>' +
 '<div class="pt-src"><div class="pt-src-head" data-c="log"><span>Лог поиска</span><span>' + LOG.length + '</span></div><div data-b="log" style="display:' + (off && !off.ok ? 'block' : 'none') + '"><div class="pt-log">' + esc(LOG.join('\n')) + '</div></div></div>' +
-'<div class="pt-actions"><button class="pt-btn" id="pt-csv">Скачать CSV</button><button class="pt-btn ghost" id="pt-rerun">Перепроверить</button><button class="pt-btn ghost" id="pt-cache">Сброс кэша</button></div>');
+'<div class="pt-actions"><button class="pt-btn" id="pt-csv">Скачать CSV</button><button class="pt-btn ghost" id="pt-copylog">Копировать диагностику</button><button class="pt-btn ghost" id="pt-rerun">Перепроверить</button><button class="pt-btn ghost" id="pt-cache">Сброс кэша</button></div>');
 const ug = $('pt-urlgo'); if (ug) ug.onclick = () => { manualUrl = $('pt-url').value.trim(); GM_setValue('pt_manual_url', manualUrl); last = null; LOG.length = 0; runNow(); };
 $('pt-rerun').onclick = () => { last = null; LOG.length = 0; runNow(); };
 $('pt-cache').onclick = () => { try { GM_deleteValue('pt3_off:' + R.brand + ':' + (manualUrl || R.model)); GM_deleteValue('pt3_url:' + R.brand + ':' + R.model); if (typeof GM_listValues === 'function') GM_listValues().filter(k => k.startsWith('pt3_raw:')).forEach(k => GM_deleteValue(k)); } catch (e) {} toast('Кэш сброшен'); last = null; LOG.length = 0; runNow(); };
 $('pt-csv').onclick = exportCsv;
+const cb=$('pt-copylog');if(cb)cb.onclick=()=>{copyText(diagnosticReport());toast('Диагностика скопирована');};
 body.querySelectorAll('.pt-show[data-pop]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); showPop(b, pops[+b.dataset.pop]); });
 body.querySelectorAll('[data-c]').forEach(h => h.onclick = () => { const b = body.querySelector('[data-b="' + h.dataset.c + '"]'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; });
 }
@@ -1296,6 +1319,7 @@ if (/\/compare\//.test(location.pathname)) { await runCompare(); return; }
 const ours = parseOurs(document);
 const brand = detectBrand(ours.specs, ours.title, location.pathname + location.search);
 const model = extractModel(brand, ours.title, location.pathname + location.search, ours.specs);
+log('[START] title="'+ours.title+'" brand='+brand+' model='+model+' localFields='+Object.keys(ours.specs).length+' page='+location.href);
 const nOurs = Object.keys(ours.specs).filter(k => !SKIP.test(k)).length;
 setBody('<div class="pt-meta"><b>' + esc(ours.title) + '</b></div><div class="pt-meta">Бренд: <b>' + esc((BRAND_CFG[brand] || {}).title || 'не определён') + '</b> · модель: <b>' + esc(model || '—') + '</b> · наших полей: ' + nOurs + '</div>' + urlRow() + '<div class="pt-meta" id="pt-step">Поиск оф. карточки…</div>');
 const ug = $('pt-urlgo'); if (ug) ug.onclick = () => { manualUrl = $('pt-url').value.trim(); GM_setValue('pt_manual_url', manualUrl); last = null; LOG.length = 0; runNow(); };
