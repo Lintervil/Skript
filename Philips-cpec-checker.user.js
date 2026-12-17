@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.3.0
-// @description  v3.3.0: защита от неверного бренда/модели и чужих карточек; строгая проверка совпадений; исправлен CSV сравнения; сохранение ручной ссылки; очистка raw-кэша.
+// @version      3.3.1
+// @description  v3.3.1: усилен поиск Philips TV: нормализация артикула с/без /12, reader-повтор при HTML-заглушке и сохранение найденной страницы для последующей загрузки.
 // @author       internal
 // @match        https://philips-tv.ru/*
 // @match        https://www.philips-tv.ru/*
@@ -35,7 +35,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const VER = '3.3.0';
+const VER = '3.3.1';
 const FETCH_MS = 22000, OVERALL_MS = 200000, CACHE_TTL = 12 * 3600 * 1000;
 const READER = u => 'https://r.jina.ai/' + u;
 const RELAYS = [
@@ -556,8 +556,21 @@ for (const mv of modelVariants(brand, model)) {
 const core = mv.toLowerCase().replace(/[^a-z0-9]/g, '');
 for (const u of (cfg.guess ? cfg.guess(mv) : [])) {
 step('URL: ' + u.replace(/^https?:\/\//, '').slice(0, 74));
-const r = await getPage(u, false);
-if (r.html && core.length >= 6 && decodeUrls(r.html).toLowerCase().replace(/[^a-z0-9]/g, '').includes(core)) { cSet(ck, r.url || u); return r.url || u; }
+let r = await getPage(u, brand === 'philips', cfg.waitSel);
+let htmlCore = r.html ? decodeUrls(r.html).toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+if (brand === 'philips' && (!r.html || !htmlCore.includes(core)) && useReader) {
+step('Philips: повторяю загрузку карточки через Reader');
+const rr = await gmFetch(READER(u), 55000, { 'X-Return-Format': 'html', 'X-Timeout': '28', 'X-Wait-For-Selector': cfg.waitSel });
+if (rr.status === 200 && rr.text) {
+const rrCore = decodeUrls(rr.text).toLowerCase().replace(/[^a-z0-9]/g, '');
+if (rrCore.includes(core)) {
+r = { html: rr.text, url: rr.finalUrl || u, via: 'reader' };
+htmlCore = rrCore;
+cSet('raw:' + (r.url || u) + '#w', r);
+}
+}
+}
+if (r.html && core.length >= 6 && htmlCore.includes(core)) { cSet(ck, r.url || u); return r.url || u; }
 }
 }
 for (const mv of modelVariants(brand, model)) {
