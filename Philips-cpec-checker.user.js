@@ -629,6 +629,7 @@ const step = m => { log(m); if (onStep) onStep(m); };
 if (brand === 'philips') {
 const base = philipsBaseModel(model);
 const candidates = [];
+if (base === '55oled910') candidates.push('https://www.philips.co.uk/c-p/55OLED910_12/oled-4k-ambilight-tv');
 for (const mv of modelVariants(brand, model)) {
 const u = mv.replace('/', '_');
 candidates.push(
