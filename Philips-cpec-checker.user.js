@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.2.0
-// @description  v3.2.0: подсветка списков перекрашивает строки ВНУТРИ ячейки (под сетку сайта); +90 правил сопоставления имён полей под Samsung/LG/TCL/Philips (включая машинный перевод Philips); ниже порог нечёткого матча; тег-бонусы. Лог поиска, ручной URL, кэш, CSV.
+// @version      3.3.0
+// @description  v3.3.0: защита от неверного бренда/модели и чужих карточек; строгая проверка совпадений; исправлен CSV сравнения; сохранение ручной ссылки; очистка raw-кэша.
 // @author       internal
 // @match        https://philips-tv.ru/*
 // @match        https://www.philips-tv.ru/*
@@ -28,13 +28,14 @@
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_deleteValue
+// @grant        GM_listValues
 // @grant        GM_registerMenuCommand
 // @grant        GM_setClipboard
 // @run-at       document-idle
 // ==/UserScript==
 (function () {
 'use strict';
-const VER = '3.2.0';
+const VER = '3.3.0';
 const FETCH_MS = 22000, OVERALL_MS = 200000, CACHE_TTL = 12 * 3600 * 1000;
 const READER = u => 'https://r.jina.ai/' + u;
 const RELAYS = [
@@ -251,12 +252,30 @@ return { title: clean(textOf(doc.querySelector('h1'))) || clean(doc.title), spec
 }
 function detectBrand(specs, title, url) {
 const bf = Object.keys(specs).find(k => /^бренд$|^производитель$|^марка$/i.test(k));
-const hay = [bf ? specs[bf] : '', title, url, clean((document.body ? document.body.innerText : '').slice(0, 2500))].join(' ');
-if (/samsung|самсунг/i.test(hay)) return 'samsung';
-if (/\blg\b|элджи/i.test(hay)) return 'lg';
-if (/\btcl\b/i.test(hay)) return 'tcl';
-if (/philips|филипс/i.test(hay)) return 'philips';
+const explicit = bf ? norm(specs[bf]) : '';
+const source = [String(url || ''), String(title || '')].join(' ').toLowerCase();
+const identify = value => {
+if (/^(samsung|самсунг)$/.test(value)) return 'samsung';
+if (/^(lg|эльджи|элджи)$/.test(value)) return 'lg';
+if (/^tcl$/.test(value)) return 'tcl';
+if (/^(philips|филипс)$/.test(value)) return 'philips';
 return null;
+};
+if (explicit) {
+const b = identify(explicit);
+if (b) return b;
+}
+const fromUrl = identify((String(url || '').match(/(?:^|[/.])([a-z]+)(?:[/.]|$)/i) || [])[1]?.toLowerCase() || '');
+if (fromUrl) return fromUrl;
+const modelSignals = [
+['samsung', MODEL_RE.samsung], ['lg', MODEL_RE.lg], ['tcl', MODEL_RE.tcl], ['philips', MODEL_RE.philips]
+].filter(([, re]) => re.test(source));
+if (modelSignals.length === 1) return modelSignals[0][0];
+const matches = [
+['samsung', /samsung|самсунг/i], ['lg', /(?:^|[^a-z])lg(?:[^a-z]|$)|элджи/i],
+['tcl', /(?:^|[^a-z])tcl(?:[^a-z]|$)/i], ['philips', /philips|филипс/i]
+].filter(([, re]) => re.test(String(title || '')));
+return matches.length === 1 ? matches[0][0] : null;
 }
 const MODEL_RE = {
 samsung: /\b((?:QE|UE|GU|TQ|GQ|UA|LS|QN)\d{2}[A-Z0-9]{4,14})\b/i,
@@ -271,6 +290,7 @@ for (const c of cands) { const m = String(c || '').match(/\b([A-Z]{2,6}\d{2,6}[A
 return '';
 }
 function modelVariants(brand, m) {
+if (!m || !brand || !MODEL_RE[brand]) return [];
 const out = [m];
 if (brand === 'lg') { const core = m.replace(/[0-9]?[A-Z]{2,3}$/, ''); if (core.length >= 6 && core !== m) out.push(core); }
 if (brand === 'samsung' && !/XRU$|UXRU$|AUXRU$|UXPY$|AUXPY$/.test(m)) out.push(m + 'XRU');
@@ -527,16 +547,17 @@ return specs;
 
 /* ==================== ПОИСК КАРТОЧКИ ==================== */
 async function findCard(brand, model, onStep) {
+if (!brand || !BRAND_CFG[brand] || !model || clean(model).length < 5) { log('Поиск отменён: бренд или модель не определены'); return null; }
 const cfg = BRAND_CFG[brand];
 const ck = 'url:' + brand + ':' + model;
 const hit = cGet(ck); if (hit) return hit;
 const step = m => { log(m); if (onStep) onStep(m); };
 for (const mv of modelVariants(brand, model)) {
-const core = mv.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12);
+const core = mv.toLowerCase().replace(/[^a-z0-9]/g, '');
 for (const u of (cfg.guess ? cfg.guess(mv) : [])) {
 step('URL: ' + u.replace(/^https?:\/\//, '').slice(0, 74));
 const r = await getPage(u, false);
-if (r.html && decodeUrls(r.html).toLowerCase().replace(/[^a-z0-9]/g, '').includes(core.slice(0, 8))) { cSet(ck, r.url || u); return r.url || u; }
+if (r.html && core.length >= 6 && decodeUrls(r.html).toLowerCase().replace(/[^a-z0-9]/g, '').includes(core)) { cSet(ck, r.url || u); return r.url || u; }
 }
 }
 for (const mv of modelVariants(brand, model)) {
@@ -568,6 +589,8 @@ if (rr.status === 200 && rr.text) { for (const mv of modelVariants(brand, model)
 return null;
 }
 async function loadOfficial(brand, model, manualUrl, onStep) {
+if (!brand || !BRAND_CFG[brand]) return { ok: false, why: 'не удалось надёжно определить бренд' };
+if (!manualUrl && (!model || clean(model).length < 5)) return { ok: false, why: 'модель не определена — поиск остановлен, чтобы не выбрать чужой телевизор' };
 const ck = 'off:' + brand + ':' + (manualUrl || model);
 const hit = cGet(ck); if (hit) return hit;
 let url = manualUrl;
@@ -576,7 +599,10 @@ if (!url) return { ok: false, why: 'карточка не найдена — в�
 if (onStep) onStep('Читаю характеристики…');
 const page = await getPage(url, true, BRAND_CFG[brand].waitSel);
 if (!page.html) return { ok: false, why: 'страница не загрузилась', url };
+const allowedHost = BRAND_CFG[brand].host.replace(/^www\\./, '');
+try { const actualHost = new URL(page.url || url).hostname.replace(/^www\\./, ''); if (actualHost !== allowedHost && !actualHost.endsWith('.' + allowedHost)) return { ok: false, why: 'ссылка ведёт не на официальный сайт выбранного бренда', url }; } catch (e) { return { ok: false, why: 'некорректная ссылка на официальную карточку', url }; }
 const specs = await extractSpecs(brand, page, url);
+if (model) { const modelCore = model.toLowerCase().replace(/[^a-z0-9]/g, ''); const pageHay = (decodeUrls(page.html) + ' ' + (page.url || url)).toLowerCase().replace(/[^a-z0-9]/g, ''); if (modelCore.length >= 6 && !pageHay.includes(modelCore)) return { ok: false, why: 'модель на официальной странице не совпадает с моделью товара', url }; }
 if (Object.keys(specs).length < 4) return { ok: false, why: 'характеристики не распознаны (' + Object.keys(specs).length + ')', url };
 const data = { ok: true, url: page.url || url, brand, specs };
 cSet(ck, data);
@@ -697,9 +723,9 @@ const RULES = [
 [/режим ожидания в сети/, [/режим ожидания в сети/i]],
 [/годовое энергопотребление/, [/годовое энергопотребление/i]],
 [/датчик освещенности/, [/датчик освещенности/]],
-[/экономичный режим|автоэкономии|функции энергосбережения|^эко$/, [/функция автоэкономии/i, /функции энергосбережения/i, /улучшение изображения/i]],
+[/экономичный режим|автоэкономии|функции энергосбережения|^эко$/, [/функция автоэкономии/i, /функции энергосбережения/i]],
 [/автовыключение питания|таймер автоотключения/, [/автовыключение питания/i]],
-[/^монитор$|^персональный$|домашний кинотеатр|режим «кино»/, [/улучшение изображения/i]],
+[/^режим монитор$|^режим персональный$|домашний кинотеатр|режим «кино»/, [/режим изображения/i, /режим просмотра/i]],
 [/габариты.*упаковк|размеры.*упаковк|упаковочная коробка/, [/размеры в упаковке/, /размер в упаковке/, /упаковочная коробка/i]],
 [/габариты.*с подставкой|размеры.*с подставкой|телевизор с подставкой/, [/размеры с подставкой/, /размер с подставкой/, /телевизор с подставкой/i]],
 [/габариты.*без подставки|размер.*без подставки|телевизор без подставки/, [/размер без подставки/, /телевизор без подставки/i]],
@@ -808,7 +834,6 @@ const na = norm(a), nb = norm(b), tb = norm(trText(b) || b);
 if (na === nb || na === tb) return true;
 if ((na.includes(nb) || nb.includes(na)) && Math.min(na.length, nb.length) >= 4) return true;
 if (itemSimilar(a, b) || itemSimilar(a, trText(b) || b)) return true;
-if (isYes(a) && !isNo(b)) return true;
 return false;
 }
 function compareField(name, val, off, entries) {
@@ -823,22 +848,12 @@ const hitKeys = entries.filter(e => marks.some(m => m.ok && (tagMatch(m.text, e.
 return { name, ours: val, offKey: hitKeys.join(' + '), off: hitKeys.map(k => k + ': ' + off[k]).join('\n'), status: passed === marks.length ? 'ok' : passed ? 'partial' : 'diff', notes: ['пункты сверены по всем полям оф. сайта'], items: marks };
 }
 const hit = pickOfficial(name, off);
-if (!hit) {
-if (isYes(val)) {
-const e = entries.find(x => tagMatch(name, x.text) || tagMatch(val, x.text));
-if (e) return { name, ours: val, offKey: e.key, off: e.key + ': ' + e.val, status: 'ok', notes: ['признак найден в другом поле оф. сайта'], items: null };
-}
-return { name, ours: val, offKey: '', off: '', status: 'only_ours', notes: ['оф. сайт не публикует это поле'], items: null };
-}
+if (!hit) return { name, ours: val, offKey: '', off: '', status: 'only_ours', notes: ['оф. сайт не публикует подходящее поле'], items: null };
 const notes = ['оф. поле: ' + hit.key];
 const r = valuesMatch(name, val, hit.val);
 if (r === null) {
 const offHas = !isNo(hit.val) && clean(hit.val) !== '';
 return { name, ours: val, offKey: hit.key, off: hit.val, status: (!isNo(val)) === offHas ? 'ok' : 'diff', notes: notes.concat(['сравнение по наличию признака']), items: null };
-}
-if (!r && isYes(val)) {
-const e = entries.find(x => tagMatch(name + ' ' + val, x.text));
-if (e && e.key !== hit.key) return { name, ours: val, offKey: e.key, off: e.key + ': ' + e.val, status: 'ok', notes: ['подтверждено другим полем оф. сайта'], items: null };
 }
 return { name, ours: val, offKey: hit.key, off: hit.val, status: r ? 'ok' : 'diff', notes, items: null };
 }
@@ -943,7 +958,7 @@ root.innerHTML = '<button id="pt-toggle"><span class="led"></span><span id="pt-t
 document.body.appendChild(root);
 const $ = id => document.getElementById(id);
 const body = $('pt-body');
-let last = null, pops = [], toastT = null, manualUrl = '';
+let last = null, pops = [], toastT = null, manualUrl = GM_getValue('pt_manual_url', '');
 $('pt-tr').classList.toggle('on', showTr);
 $('pt-reader').classList.toggle('on', useReader);
 $('pt-run').onclick = () => { last = null; LOG.length = 0; runNow(); };
@@ -1021,9 +1036,9 @@ setBody('<div class="pt-meta"><b>' + esc(R.title) + '</b></div>' +
 : '<div style="padding:12px 15px"><div class="pt-warn">' + esc((off && off.why) || 'нет данных') + '</div></div>') + '</div>' +
 '<div class="pt-src"><div class="pt-src-head" data-c="log"><span>Лог поиска</span><span>' + LOG.length + '</span></div><div data-b="log" style="display:' + (off && !off.ok ? 'block' : 'none') + '"><div class="pt-log">' + esc(LOG.join('\n')) + '</div></div></div>' +
 '<div class="pt-actions"><button class="pt-btn" id="pt-csv">Скачать CSV</button><button class="pt-btn ghost" id="pt-rerun">Перепроверить</button><button class="pt-btn ghost" id="pt-cache">Сброс кэша</button></div>');
-const ug = $('pt-urlgo'); if (ug) ug.onclick = () => { manualUrl = $('pt-url').value.trim(); last = null; LOG.length = 0; runNow(); };
+const ug = $('pt-urlgo'); if (ug) ug.onclick = () => { manualUrl = $('pt-url').value.trim(); GM_setValue('pt_manual_url', manualUrl); last = null; LOG.length = 0; runNow(); };
 $('pt-rerun').onclick = () => { last = null; LOG.length = 0; runNow(); };
-$('pt-cache').onclick = () => { try { GM_deleteValue('pt3_off:' + R.brand + ':' + (manualUrl || R.model)); GM_deleteValue('pt3_url:' + R.brand + ':' + R.model); } catch (e) {} toast('Кэш сброшен'); last = null; LOG.length = 0; runNow(); };
+$('pt-cache').onclick = () => { try { GM_deleteValue('pt3_off:' + R.brand + ':' + (manualUrl || R.model)); GM_deleteValue('pt3_url:' + R.brand + ':' + R.model); if (typeof GM_listValues === 'function') GM_listValues().filter(k => k.startsWith('pt3_raw:')).forEach(k => GM_deleteValue(k)); } catch (e) {} toast('Кэш сброшен'); last = null; LOG.length = 0; runNow(); };
 $('pt-csv').onclick = exportCsv;
 body.querySelectorAll('.pt-show[data-pop]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); showPop(b, pops[+b.dataset.pop]); });
 body.querySelectorAll('[data-c]').forEach(h => h.onclick = () => { const b = body.querySelector('[data-b="' + h.dataset.c + '"]'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; });
@@ -1098,7 +1113,8 @@ function exportCsv() {
 if (!last) return toast('Нет данных');
 const head = ['URL', 'Бренд', 'Модель', 'Поле', 'У нас', 'Оф. поле', 'Оф. оригинал', 'Оф. перевод', 'Статус', 'Заметки'];
 const lines = [head.map(csvEsc).join(';')];
-last.rows.forEach(r => lines.push([location.href, (BRAND_CFG[last.brand] || {}).title || '', last.model || '', r.name,
+const exportRows = last.type === 'compare' ? (last.items || []).flatMap(it => (it.rows || []).map(r => ({ ...r, brand: it.brand, model: it.model, sourceUrl: it.href }))) : last.rows.map(r => ({ ...r, brand: last.brand, model: last.model, sourceUrl: location.href }));
+exportRows.forEach(r => lines.push([r.sourceUrl || location.href, (BRAND_CFG[r.brand] || {}).title || '', r.model || '', r.name,
 r.items ? r.items.map(m => (m.ok ? '✅' : '❌') + ' ' + m.text).join(' | ') : r.ours, r.offKey || '', r.off || '', trText(r.off || '') || '', stTitle(r.status), (r.notes || []).join(' | ')].map(csvEsc).join(';')));
 const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
 const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -1116,10 +1132,11 @@ const brand = detectBrand(ours.specs, ours.title, location.pathname + location.s
 const model = extractModel(brand, ours.title, location.pathname + location.search, ours.specs);
 const nOurs = Object.keys(ours.specs).filter(k => !SKIP.test(k)).length;
 setBody('<div class="pt-meta"><b>' + esc(ours.title) + '</b></div><div class="pt-meta">Бренд: <b>' + esc((BRAND_CFG[brand] || {}).title || 'не определён') + '</b> · модель: <b>' + esc(model || '—') + '</b> · наших полей: ' + nOurs + '</div>' + urlRow() + '<div class="pt-meta" id="pt-step">Поиск оф. карточки…</div>');
-const ug = $('pt-urlgo'); if (ug) ug.onclick = () => { manualUrl = $('pt-url').value.trim(); last = null; LOG.length = 0; runNow(); };
+const ug = $('pt-urlgo'); if (ug) ug.onclick = () => { manualUrl = $('pt-url').value.trim(); GM_setValue('pt_manual_url', manualUrl); last = null; LOG.length = 0; runNow(); };
 const step = m => { const e = $('pt-step'); if (e) e.textContent = m; };
 let official;
-if (!brand && !manualUrl) official = { ok: false, why: 'бренд не определён' };
+if (!brand) official = { ok: false, why: 'бренд не определён — автоматический поиск остановлен' };
+else if (!manualUrl && !model) official = { ok: false, why: 'модель не определена — автоматический поиск остановлен, чтобы не выбрать чужой телевизор' };
 else {
 try {
 official = await Promise.race([
@@ -1145,7 +1162,7 @@ const brand = detectBrand(p.specs, p.title, p.href);
 const model = extractModel(brand, p.title, p.href, p.specs);
 setBody('<div class="pt-meta">Товар ' + (i + 1) + '/' + parsed.products.length + ': <b>' + esc(model || p.title) + '</b>…</div>');
 let official;
-try { official = brand ? await loadOfficial(brand, model, '', null) : { ok: false, why: 'бренд не определён' }; }
+try { official = brand && model ? await loadOfficial(brand, model, '', null) : { ok: false, why: !brand ? 'бренд не определён' : 'модель не определена — поиск остановлен' }; }
 catch (e) { official = { ok: false, why: String(e && e.message || e) }; }
 const rows = official.ok ? buildRows(p.specs, official.specs) : [];
 packs.push({ rows, official });
