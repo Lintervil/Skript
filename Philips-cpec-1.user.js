@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips CPEC Parser 1 — диагностический парсер
 // @namespace    https://asko-russia.ru/
-// @version      0.1.0
+// @version      0.2.0
 // @description  Отдельный тестовый сборщик характеристик Philips и карточки нашего сайта.
 // @match        *://*/*
 // @grant        GM_setClipboard
@@ -149,7 +149,7 @@
       pageType,
       url: location.href,
       title: clean(document.querySelector('h1')?.textContent || document.title),
-      model: (location.href.match(/(?:c-p\\/)?([0-9]{2,3}[a-z0-9]+[_/-]?[0-9]{0,2})/i) || [])[1] || '',
+      model: (location.href.match(/(?:c-p\/)?([0-9]{2,3}[a-z0-9]+[_/-]?[0-9]{0,2})/i) || [])[1] || '',
       counts: { ourSite: ourRecords.length, philips: philipsRecords.length, total: records.length },
       ourSite: { count: ourRecords.length, records: ourRecords, grouped: groupRecords(ourRecords) },
       philips: { count: philipsRecords.length, records: philipsRecords, grouped: groupRecords(philipsRecords) },
