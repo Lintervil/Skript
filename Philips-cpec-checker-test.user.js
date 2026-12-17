@@ -336,7 +336,7 @@ const title = (t.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i) || [,''])[1];
 return /web\.pages\.notfound\.title|page not found|404 not found/i.test(title) || /web\.pages\.notfound\.title/i.test(t.slice(0, 30000));
 }
 async function getPage(url, deep, waitSel) {
-const ck = 'raw:' + url + (waitSel ? '#w' : '');
+const ck = 'raw:v2:' + url + (waitSel ? '#w' : '');
 const hit = cGet(ck); if (hit) return hit;
 const one = async (u, tag, ms, hdr) => {
 const r = await gmFetch(u, ms, hdr);
@@ -359,7 +359,7 @@ if (deep && useReader) {
 const hdr = { 'X-Return-Format': 'html', 'X-Timeout': '25' };
 if (waitSel) hdr['X-Wait-For-Selector'] = waitSel;
 v = await one(READER(url), 'reader', 55000, hdr);
-if (v) { log('✓ reader ' + url.slice(0, 70)); cSet(ck, v); return v; }
+if (v && !v.nf) { log('✓ reader ' + url.slice(0, 70)); cSet(ck, v); return v; }
 }
 log('✗ ' + url.slice(0, 92));
 return { err: 1 };
