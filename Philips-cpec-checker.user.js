@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.3.2
-// @description  v3.3.2: Philips: не принимает редирект на каталог за карточку; ищет точные product URL, учитывает региональные суффиксы и сообщает о недоступности характеристик отдельно от отсутствия модели.
+// @version      3.3.3
+// @description  v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
 // @match        https://www.philips-tv.ru/*
@@ -281,7 +281,7 @@ const MODEL_RE = {
 samsung: /\b((?:QE|UE|GU|TQ|GQ|UA|LS|QN)\d{2}[A-Z0-9]{4,14})\b/i,
 lg: /\b((?:OLED\d{2}|QNED\d{2}|\d{2}(?:OLED|QNED|NANO|UR|UQ|UP|UM|UN|SM|SK|SJ|ART|W|G|M|C|B|N|L))[A-Z0-9]{2,12})\b/i,
 tcl: /\b(\d{2}[CPVXSAQM]\d{3,4}[A-Z0-9]{0,6})\b/i,
-philips: /\b(\d{2}(?:PUS|PML|OLED|PHD|PUT|PMS|MLED|HFL|THE)\d{3,5}(?:\/\d{2})?)\b/i
+philips: /\b(\d{2}(?:PUS|PQS|PML|OLED|PHD|PUT|PMS|MLED|HFL|THE)\d{3,5}(?:\/\d{2})?)\b/i
 };
 function extractModel(brand, title, url, specs) {
 const cands = [specs['Модель'] || '', specs['Артикул'] || '', specs['Я.Маркет: модель'] || '', title, decodeURIComponent(url || '')];
