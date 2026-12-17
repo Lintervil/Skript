@@ -713,12 +713,12 @@ if (!page.html) return { ok: false, why: 'страница не загрузил
 if (brand === 'philips') {
 const canonical = philipsCanonical(page.html);
 const finalUrl = page.url || url;
-if ((canonical && !philipsProductUrl(canonical, model)) || (!canonical && finalUrl && !/^https?:\\/\\/(?:www\\.)?philips\\.(?:co\\.uk|com)\\/c-p\\//i.test(finalUrl))) {
+if ((canonical && !philipsProductUrl(canonical, model)) || (!canonical && finalUrl && !/^https?:\/\/(?:www\.)?philips\.(?:co\.uk|com)\/c-p\//i.test(finalUrl))) {
 if (onStep) onStep('Philips перенаправил запрос на каталог; пробую получить исходную карточку отдельно…');
 const rr = await gmFetch(READER(url), 55000, { 'X-Return-Format': 'html', 'X-Timeout': '28', 'X-Wait-For-Selector': BRAND_CFG.philips.waitSel });
 if (rr.status === 200 && rr.text) {
 const canon2 = philipsCanonical(rr.text);
-if ((canon2 && philipsProductUrl(canon2, model)) || (!canon2 && philipsBaseModel(model) && rr.text.toLowerCase().replace(/[^a-z0-9]/g, '').includes(philipsBaseModel(model)) && /\\/c-p\\//i.test(rr.text))) {
+if ((canon2 && philipsProductUrl(canon2, model)) || (!canon2 && philipsBaseModel(model) && rr.text.toLowerCase().replace(/[^a-z0-9]/g, '').includes(philipsBaseModel(model)) && /\/c-p\//i.test(rr.text))) {
 page = { html: rr.text, url: canon2 || url, via: 'reader' };
 }
 }
