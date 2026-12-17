@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.4.0
-// @description  v3.4.0: добавлен разбор HTML/текста, сериализованного в Next.js Flight, и диагностические фрагменты; v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
+// @version      3.4.1
+// @description  v3.4.1: диагностические фрагменты Next.js Flight логируются независимо от числа найденных полей; v3.4.0: добавлен разбор HTML/текста, сериализованного в Next.js Flight, и диагностические фрагменты; v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
 // @match        https://www.philips-tv.ru/*
@@ -462,11 +462,12 @@ const k=clean(p[1]),v=clean(p[2]);
 if(k&&v&&/spec|resolution|refresh|display|picture|audio|hdmi|usb|ambilight|power|weight|dimension|screen|tuner|connect|sound|energy|panel|video|processor/i.test(k)&&!(k in into))into[k]=v;
 }
 if(/specification|technicalSpec|technical-spec|Panel resolution|Native refresh rate|Picture\/Display|Tuner\/Reception/i.test(payload)) useful++;
-if(Object.keys(into).length===before && /specification|technicalSpec|technical-spec|Panel resolution|Native refresh rate|Picture\/Display|Tuner\/Reception/i.test(payload)){
+if(/specification|technicalSpec|technical-spec|Panel resolution|Native refresh rate|Picture\/Display|Tuner\/Reception/i.test(payload)){
 const terms=[/technical[- ]specification/ig,/specification/ig,/Panel resolution/ig,/Native refresh rate/ig,/Picture\/Display/ig,/Tuner\/Reception/ig,/Ambilight/ig,/HDMI/ig];
 const snippets=[];
-for(const re2 of terms){const mm=re2.exec(recovered);if(mm){const at=mm.index;snippets.push(recovered.slice(Math.max(0,at-260),Math.min(recovered.length,at+760)).replace(/\s+/g,' '));}}
-if(snippets.length)log('[FLIGHT SAMPLE] '+snippets.slice(0,4).join(' || ').slice(0,2600));
+for(const re2 of terms){const mm=re2.exec(recovered);if(mm){const at=mm.index;snippets.push(recovered.slice(Math.max(0,at-420),Math.min(recovered.length,at+1100)).replace(/\s+/g,' '));}}
+const rows=recovered.match(/.{0,180}(?:technicalSpec|technical-spec|specification|Panel resolution|Native refresh rate).{0,420}/ig)||[];
+log('[FLIGHT SAMPLE] fieldsAdded='+(Object.keys(into).length-before)+' samples='+snippets.length+' rows='+rows.length+' '+snippets.slice(0,5).join(' || ').slice(0,5200));
 }
 }
 });
