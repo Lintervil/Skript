@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.4.9
+// @version      3.5.0
 // @description  v3.4.1: диагностические фрагменты Next.js Flight логируются независимо от числа найденных полей; v3.4.0: добавлен разбор HTML/текста, сериализованного в Next.js Flight, и диагностические фрагменты; v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -42,7 +42,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const VER = '3.4.9';
+const VER = '3.5.0';
 const FETCH_MS = 22000, OVERALL_MS = 200000, CACHE_TTL = 12 * 3600 * 1000;
 const READER = u => 'https://r.jina.ai/' + u;
 const RELAYS = [
@@ -564,6 +564,64 @@ if (probe && typeof probe === 'object') {
     return out;
   };
   log('[FLIGHT SPEC SHAPE] ' + JSON.stringify(shape(expandedProbe, 0)).slice(0,6500));
+  // Philips technical-specification labels are localized; map Bulgarian labels to canonical Russian keys.
+  const bgSpecNames = {
+    'размер на екрана по диагонал (инчове)': 'размер экрана',
+    'размер на екрана по диагонал (метрична с-ма)': 'диагональ экрана (в метрической системе)',
+    'дисплей': 'тип экрана',
+    'разделителна способност на екрана': 'разрешение экрана',
+    'основна скорост на обновяване': 'собственная частота обновления',
+    'блок за обработка на картината': 'процессор изображения',
+    'подобрение на картината': 'улучшение изображения',
+    'разделителна способност – скорост на обновяване': 'разрешение - частота обновления',
+    'цифров телевизор': 'цифровое телевидение',
+    'индикатор за силата на сигнала': 'индикация уровня сигнала',
+    'телетекст': 'телетекст',
+    'hevc поддръжка': 'поддержка hevc',
+    'приложения от smart tv*': 'приложения для smarttv*',
+    'ос': 'ос',
+    'размер на паметта (флаш)*': 'размер памяти (флэш-память)*',
+    'интерактивна телевизия': 'интерактивное телевидение',
+    'гласов асистент*': 'голосовой помощник*',
+    'tts поддръжка': 'поддержка tts',
+    'формати за възпроизвеждане на видеоклипове': 'форматы воспроизведения видео',
+    'формати за възпроизвеждане на музика': 'форматы воспроизведения музыки',
+    'поддържани формати на субтитрите': 'поддержка форматов субтитров',
+    'формати за възпроизвеждане на изображения': 'форматы воспроизведения изображений',
+    'аудио': 'аудио',
+    'изходна мощност (rms)': 'выходная мощность',
+    'конфигурация на високоговорител': 'конфигурация динамиков',
+    'кодек': 'кодек',
+    'подобрение на звука': 'улучшение звука',
+    'функции на слушалки': 'характеристики наушников',
+    'звукова система': 'звуковой движок',
+    'основен високоговорител': 'тип динамика',
+    'брой hdmi връзки': 'количество hdmi-подключений',
+    'hdmi функции': 'функции hdmi',
+    'easylink (hdmi-cec)': 'easylink (hdmi-cec)',
+    'брой usb портове': 'количество usb-накопителей',
+    'безжична връзка': 'беспроводное соединение',
+    'hdmi arc': 'hdmi arc',
+    'hdmi 2.1 функции': 'функции hdmi 2.1',
+    'енергиен клас за sdr': 'энергетический класс для sdr'
+  };
+  let flightSpecAdded = 0;
+  const flightChapters = Array.isArray(expandedProbe.csChapter) ? expandedProbe.csChapter : [];
+  for (const chapter of flightChapters) {
+    const items = Array.isArray(chapter && chapter.csItem) ? chapter.csItem : [];
+    for (const item of items) {
+      const originalName = clean(item && item.csItemName || '');
+      const canonicalName = bgSpecNames[norm(originalName)] || originalName;
+      if (!OFF_SET.has(norm(canonicalName))) continue;
+      const vals = Array.isArray(item && item.csValue) ? item.csValue : [];
+      const value = vals.map(v => clean(v && v.csValueName || '')).filter(Boolean).join('; ');
+      if (!value) continue;
+      const unit = clean(item && item.unitOfMeasure && item.unitOfMeasure.unitOfMeasureSymbol || '');
+      const finalValue = unit && !/^(?:string|none|null)$/i.test(unit) && !value.toLowerCase().includes(unit.toLowerCase()) ? value + ' ' + unit : value;
+      if (!(canonicalName in into)) { into[canonicalName] = finalValue; flightSpecAdded++; }
+    }
+  }
+  log('[FLIGHT SPEC EXTRACT] chapters=' + flightChapters.length + ' added=' + flightSpecAdded + ' total=' + Object.keys(into).length);
   const specItems = [];
   const chapters = Array.isArray(expandedProbe.csChapter) ? expandedProbe.csChapter : [];
   for (const chapter of chapters) {
