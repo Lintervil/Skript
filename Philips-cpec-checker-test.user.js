@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
 // @namespace    philips-tv.spec-checker
-// @version      3.3.9
-// @description  v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
+// @version      3.4.0
+// @description  v3.4.0: добавлен разбор HTML/текста, сериализованного в Next.js Flight, и диагностические фрагменты; v3.3.5: исправлена проверка разрешённых региональных доменов, добавлены карточки Philips acc.philips.ua/ie и расширен разбор таблиц характеристик; v3.3.4: добавлены региональные официальные домены Philips и точные URL 75MLED810/12; v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
 // @author       internal
 // @match        https://philips-tv.ru/*
 // @match        https://www.philips-tv.ru/*
@@ -445,10 +445,28 @@ let payload='';try{payload=JSON.parse('"'+m[1]+'"');}catch(e){continue;}
 chunks++;decodedBytes+=payload.length;
 const before=Object.keys(into).length;
 parseJsonFragments(payload,into);
-if(/specification|technicalSpec|Panel resolution|Native refresh rate|Picture\/Display|Tuner\/Reception/i.test(payload)) useful++;
-if(Object.keys(into).length===before){
-const pairs=payload.matchAll(/"([^"\\]{2,100})"\s*:\s*"([^"\\]{1,300})"/g);
-for(const p of pairs){const k=clean(p[1]),v=clean(p[2]);if(k&&v&&/spec|resolution|refresh|display|picture|audio|hdmi|usb|ambilight|power|weight|dimension|screen/i.test(k)&&!(k in into))into[k]=v;}
+// Flight may contain HTML/JSON escaped inside string fields; decode common HTML escapes and parse the recovered markup too.
+const recovered=payload
+.replace(/\\u003c/gi,'<').replace(/\\u003e/gi,'>').replace(/\\u0026/gi,'&')
+.replace(/\\u0022/gi,'"').replace(/\\u0027/gi,"'");
+if(/<(?:html|body|main|section|div|table|dl|p|span)\b/i.test(recovered)){
+try{
+const fd=new DOMParser().parseFromString(recovered,'text/html');
+const fp=parsePhilips(fd);
+Object.keys(fp).forEach(k=>{if(!(k in into))into[k]=fp[k];});
+}catch(e){}
+}
+const pairs=recovered.matchAll(/"([^"\\]{2,120})"\s*:\s*"([^"\\]{1,500})"/g);
+for(const p of pairs){
+const k=clean(p[1]),v=clean(p[2]);
+if(k&&v&&/spec|resolution|refresh|display|picture|audio|hdmi|usb|ambilight|power|weight|dimension|screen|tuner|connect|sound|energy|panel|video|processor/i.test(k)&&!(k in into))into[k]=v;
+}
+if(/specification|technicalSpec|technical-spec|Panel resolution|Native refresh rate|Picture\/Display|Tuner\/Reception/i.test(payload)) useful++;
+if(Object.keys(into).length===before && /specification|technicalSpec|technical-spec|Panel resolution|Native refresh rate|Picture\/Display|Tuner\/Reception/i.test(payload)){
+const terms=[/technical[- ]specification/ig,/specification/ig,/Panel resolution/ig,/Native refresh rate/ig,/Picture\/Display/ig,/Tuner\/Reception/ig,/Ambilight/ig,/HDMI/ig];
+const snippets=[];
+for(const re2 of terms){const mm=re2.exec(recovered);if(mm){const at=mm.index;snippets.push(recovered.slice(Math.max(0,at-260),Math.min(recovered.length,at+760)).replace(/\s+/g,' '));}}
+if(snippets.length)log('[FLIGHT SAMPLE] '+snippets.slice(0,4).join(' || ').slice(0,2600));
 }
 }
 });
