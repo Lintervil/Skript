@@ -1,0 +1,1267 @@
+{
+  "id": "476b56e3-384e-43ee-b02c-e0e83a1bbaf9",
+  "revision": 0,
+  "last_node_id": 40,
+  "last_link_id": 6,
+  "nodes": [
+    {
+      "id": 16,
+      "type": "CLIPTextEncode",
+      "pos": [
+        -2511.1550380695758,
+        -524.0907001379255
+      ],
+      "size": [
+        400,
+        200
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": null
+        }
+      ],
+      "title": "Positive Prompt",
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "text": ""
+      }
+    },
+    {
+      "id": 17,
+      "type": "CLIPTextEncode",
+      "pos": [
+        -2511.1550380695758,
+        -241.55311822256158
+      ],
+      "size": [
+        400,
+        200
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": null
+        }
+      ],
+      "title": "Negative Prompt",
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "text": ""
+      }
+    },
+    {
+      "id": 29,
+      "type": "VHS_VideoCombine",
+      "pos": [
+        -1964.4498746882061,
+        -490.84644596900955
+      ],
+      "size": [
+        220.7333984375,
+        238
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VHS_VideoCombine"
+      },
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "meta_batch",
+          "shape": 7,
+          "type": "VHS_BatchManager",
+          "link": null
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Filenames",
+          "type": "VHS_FILENAMES",
+          "links": null
+        }
+      ],
+      "widgets_values": {
+        "frame_rate": 8,
+        "loop_count": 0,
+        "filename_prefix": "AnimateDiff",
+        "format": "image/gif",
+        "pingpong": false,
+        "save_output": true,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {}
+        }
+      },
+      "widgets_values_named": {
+        "frame_rate": 8,
+        "loop_count": 0,
+        "filename_prefix": "AnimateDiff",
+        "format": "image/gif",
+        "pingpong": false,
+        "save_output": true,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {}
+        }
+      }
+    },
+    {
+      "id": 31,
+      "type": "LoadImage",
+      "pos": [
+        -2962.775339982314,
+        132.6920477898749
+      ],
+      "size": [
+        270,
+        102
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": []
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        null,
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": null,
+        "upload": "image"
+      },
+      "shape": 2
+    },
+    {
+      "id": 32,
+      "type": "VHS_LoadVideo",
+      "pos": [
+        -2948.775339982314,
+        -490.84644596900955
+      ],
+      "size": [
+        255.8291015625,
+        310
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VHS_LoadVideo"
+      },
+      "inputs": [
+        {
+          "name": "meta_batch",
+          "shape": 7,
+          "type": "VHS_BatchManager",
+          "link": null
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": []
+        },
+        {
+          "name": "frame_count",
+          "type": "INT",
+          "links": []
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "links": []
+        },
+        {
+          "name": "video_info",
+          "type": "VHS_VIDEOINFO",
+          "links": []
+        }
+      ],
+      "widgets_values": {
+        "video": null,
+        "force_rate": 0,
+        "custom_width": 0,
+        "custom_height": 0,
+        "frame_load_cap": 0,
+        "skip_first_frames": 0,
+        "select_every_nth": 1,
+        "format": "AnimateDiff",
+        "choose video to upload": "image",
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "force_rate": 0,
+            "custom_width": 0,
+            "custom_height": 0,
+            "frame_load_cap": 0,
+            "skip_first_frames": 0,
+            "select_every_nth": 1
+          }
+        }
+      },
+      "widgets_values_named": {
+        "video": null,
+        "force_rate": 0,
+        "custom_width": 0,
+        "custom_height": 0,
+        "frame_load_cap": 0,
+        "skip_first_frames": 0,
+        "select_every_nth": 1,
+        "format": "AnimateDiff",
+        "choose video to upload": "image",
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "force_rate": 0,
+            "custom_width": 0,
+            "custom_height": 0,
+            "frame_load_cap": 0,
+            "skip_first_frames": 0,
+            "select_every_nth": 1
+          }
+        }
+      },
+      "shape": 2
+    },
+    {
+      "id": 40,
+      "type": "19b8bb83-296a-4fdd-a0c9-5498eec5d2f5",
+      "pos": [
+        -2416.1550380695758,
+        240.18381993613292
+      ],
+      "size": [
+        210,
+        58
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": {
+        "previewExposures": []
+      },
+      "inputs": [],
+      "outputs": [],
+      "widgets_values": [
+        0
+      ],
+      "widgets_values_named": {
+        "seed": 0
+      }
+    }
+  ],
+  "links": [],
+  "groups": [],
+  "definitions": {
+    "subgraphs": [
+      {
+        "id": "19b8bb83-296a-4fdd-a0c9-5498eec5d2f5",
+        "version": 1,
+        "state": {
+          "lastGroupId": 0,
+          "lastNodeId": 40,
+          "lastLinkId": 6,
+          "lastRerouteId": 0
+        },
+        "revision": 0,
+        "config": {},
+        "name": "New Subgraph",
+        "inputNode": {
+          "id": -10,
+          "bounding": [
+            -4010.957544895441,
+            -13.708623022357415,
+            128,
+            100
+          ]
+        },
+        "outputNode": {
+          "id": -20,
+          "bounding": [
+            -497.92796455390317,
+            12.291376977642585,
+            128,
+            48
+          ]
+        },
+        "inputs": [
+          {
+            "id": "e958e218-3c79-425d-8f65-5bcfa7997f1d",
+            "name": "seed",
+            "type": "INT",
+            "linkIds": [
+              6
+            ],
+            "pos": [
+              -3882.9575592543283,
+              20.29138386990843
+            ]
+          }
+        ],
+        "outputs": [],
+        "widgets": [],
+        "nodes": [
+          {
+            "id": 9,
+            "type": "UNETLoader",
+            "pos": [
+              -3769.6945086993483,
+              -442.1759757588241
+            ],
+            "size": [
+              287.683203125,
+              82
+            ],
+            "flags": {},
+            "order": 0,
+            "mode": 0,
+            "showAdvanced": false,
+            "properties": {
+              "Node name for S&R": "UNETLoader"
+            },
+            "inputs": [],
+            "outputs": [
+              {
+                "localized_name": "МОДЕЛЬ",
+                "name": "MODEL",
+                "type": "MODEL",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              "wan2.2_animate_14B_int8_convrot.safetensors",
+              "default"
+            ],
+            "widgets_values_named": {
+              "unet_name": "wan2.2_animate_14B_int8_convrot.safetensors",
+              "weight_dtype": "default"
+            }
+          },
+          {
+            "id": 10,
+            "type": "CLIPLoader",
+            "pos": [
+              -3769.6945086993483,
+              -289.5382626338702
+            ],
+            "size": [
+              270,
+              106
+            ],
+            "flags": {},
+            "order": 1,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "CLIPLoader"
+            },
+            "inputs": [],
+            "outputs": [
+              {
+                "localized_name": "CLIP",
+                "name": "CLIP",
+                "type": "CLIP",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "stable_diffusion",
+              "default"
+            ],
+            "widgets_values_named": {
+              "clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "type": "stable_diffusion",
+              "device": "default"
+            }
+          },
+          {
+            "id": 11,
+            "type": "VAELoader",
+            "pos": [
+              -3769.6945086993483,
+              -108.9005495089163
+            ],
+            "size": [
+              270,
+              58
+            ],
+            "flags": {},
+            "order": 2,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "VAELoader"
+            },
+            "inputs": [],
+            "outputs": [
+              {
+                "localized_name": "VAE",
+                "name": "VAE",
+                "type": "VAE",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              "wan_2.1_vae.safetensors"
+            ],
+            "widgets_values_named": {
+              "vae_name": "wan_2.1_vae.safetensors"
+            }
+          },
+          {
+            "id": 14,
+            "type": "CLIPVisionEncode",
+            "pos": [
+              -3744.4288836993483,
+              208.09596168665348
+            ],
+            "size": [
+              305.4609375,
+              78
+            ],
+            "flags": {},
+            "order": 3,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "CLIPVisionEncode"
+            },
+            "inputs": [
+              {
+                "localized_name": "clip_vision",
+                "name": "clip_vision",
+                "type": "CLIP_VISION",
+                "link": null
+              },
+              {
+                "localized_name": "изображение",
+                "name": "image",
+                "type": "IMAGE",
+                "link": null
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "CLIP_VISION_OUTPUT",
+                "name": "CLIP_VISION_OUTPUT",
+                "type": "CLIP_VISION_OUTPUT",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              "center"
+            ],
+            "widgets_values_named": {
+              "crop": "center"
+            }
+          },
+          {
+            "id": 13,
+            "type": "CLIPVisionLoader",
+            "pos": [
+              -3744.4288836993483,
+              76.80196180543675
+            ],
+            "size": [
+              270,
+              58
+            ],
+            "flags": {},
+            "order": 4,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "CLIPVisionLoader"
+            },
+            "inputs": [],
+            "outputs": [
+              {
+                "localized_name": "CLIP_VISION",
+                "name": "CLIP_VISION",
+                "type": "CLIP_VISION",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              "clip_vision_h.safetensors"
+            ],
+            "widgets_values_named": {
+              "clip_name": "clip_vision_h.safetensors"
+            }
+          },
+          {
+            "id": 39,
+            "type": "WanAnimateToVideo",
+            "pos": [
+              -3406.1329968693562,
+              -442.1759757588241
+            ],
+            "size": [
+              403.9765625,
+              358
+            ],
+            "flags": {},
+            "order": 5,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "WanAnimateToVideo"
+            },
+            "inputs": [
+              {
+                "localized_name": "positive",
+                "name": "positive",
+                "type": "CONDITIONING",
+                "link": null
+              },
+              {
+                "localized_name": "негативный",
+                "name": "negative",
+                "type": "CONDITIONING",
+                "link": null
+              },
+              {
+                "localized_name": "VAE",
+                "name": "vae",
+                "type": "VAE",
+                "link": null
+              },
+              {
+                "localized_name": "выход_clip_vision",
+                "name": "clip_vision_output",
+                "shape": 7,
+                "type": "CLIP_VISION_OUTPUT",
+                "link": null
+              },
+              {
+                "localized_name": "эталонное_изображение",
+                "name": "reference_image",
+                "shape": 7,
+                "type": "IMAGE",
+                "link": null
+              },
+              {
+                "localized_name": "видео_лица",
+                "name": "face_video",
+                "shape": 7,
+                "type": "IMAGE",
+                "link": null
+              },
+              {
+                "localized_name": "видео_позы",
+                "name": "pose_video",
+                "shape": 7,
+                "type": "IMAGE",
+                "link": null
+              },
+              {
+                "localized_name": "фоновое_видео",
+                "name": "background_video",
+                "shape": 7,
+                "type": "IMAGE",
+                "link": null
+              },
+              {
+                "localized_name": "маска_персонажа",
+                "name": "character_mask",
+                "shape": 7,
+                "type": "MASK",
+                "link": null
+              },
+              {
+                "localized_name": "продолжение_движения",
+                "name": "continue_motion",
+                "shape": 7,
+                "type": "IMAGE",
+                "link": null
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "позитивный",
+                "name": "positive",
+                "type": "CONDITIONING",
+                "links": []
+              },
+              {
+                "localized_name": "негативный",
+                "name": "negative",
+                "type": "CONDITIONING",
+                "links": []
+              },
+              {
+                "localized_name": "латентный",
+                "name": "latent",
+                "type": "LATENT",
+                "links": []
+              },
+              {
+                "localized_name": "обрезка_латентного",
+                "name": "trim_latent",
+                "type": "INT",
+                "links": []
+              },
+              {
+                "localized_name": "обрезка_изображения",
+                "name": "trim_image",
+                "type": "INT",
+                "links": []
+              },
+              {
+                "localized_name": "смещение_кадров_видео",
+                "name": "video_frame_offset",
+                "type": "INT",
+                "links": []
+              }
+            ],
+            "widgets_values": [
+              832,
+              480,
+              77,
+              1,
+              5,
+              0
+            ],
+            "widgets_values_named": {
+              "width": 832,
+              "height": 480,
+              "length": 77,
+              "batch_size": 1,
+              "continue_motion_max_frames": 5,
+              "video_frame_offset": 0
+            }
+          },
+          {
+            "id": 18,
+            "type": "DownloadAndLoadSAM2Model",
+            "pos": [
+              -2908.5949225393642,
+              -471.6759757588241
+            ],
+            "size": [
+              270,
+              130
+            ],
+            "flags": {},
+            "order": 6,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "DownloadAndLoadSAM2Model"
+            },
+            "inputs": [],
+            "outputs": [
+              {
+                "localized_name": "sam2_model",
+                "name": "sam2_model",
+                "type": "SAM2MODEL",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              "sam2_hiera_base_plus.safetensors",
+              "single_image",
+              "cuda",
+              "fp16"
+            ],
+            "widgets_values_named": {
+              "model": "sam2_hiera_base_plus.safetensors",
+              "segmentor": "single_image",
+              "device": "cuda",
+              "precision": "fp16"
+            }
+          },
+          {
+            "id": 20,
+            "type": "Sam2VideoSegmentation",
+            "pos": [
+              -2908.5949225393642,
+              -256.5382626338702
+            ],
+            "size": [
+              277.015625,
+              78
+            ],
+            "flags": {},
+            "order": 7,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "Sam2VideoSegmentation"
+            },
+            "inputs": [
+              {
+                "localized_name": "sam2_model",
+                "name": "sam2_model",
+                "type": "SAM2MODEL",
+                "link": null
+              },
+              {
+                "localized_name": "inference_state",
+                "name": "inference_state",
+                "type": "SAM2INFERENCESTATE",
+                "link": null
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "mask",
+                "name": "mask",
+                "type": "MASK",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              true
+            ],
+            "widgets_values_named": {
+              "keep_model_loaded": true
+            }
+          },
+          {
+            "id": 21,
+            "type": "Sam2VideoSegmentationAddPoints",
+            "pos": [
+              -2908.5949225393642,
+              -105.4005495089163
+            ],
+            "size": [
+              334.8580078125,
+              162
+            ],
+            "flags": {},
+            "order": 8,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "Sam2VideoSegmentationAddPoints"
+            },
+            "inputs": [
+              {
+                "localized_name": "sam2_model",
+                "name": "sam2_model",
+                "type": "SAM2MODEL",
+                "link": null
+              },
+              {
+                "localized_name": "coordinates_positive",
+                "name": "coordinates_positive",
+                "type": "STRING",
+                "link": null
+              },
+              {
+                "localized_name": "image",
+                "name": "image",
+                "shape": 7,
+                "type": "IMAGE",
+                "link": null
+              },
+              {
+                "localized_name": "coordinates_negative",
+                "name": "coordinates_negative",
+                "shape": 7,
+                "type": "STRING",
+                "link": null
+              },
+              {
+                "localized_name": "prev_inference_state",
+                "name": "prev_inference_state",
+                "shape": 7,
+                "type": "SAM2INFERENCESTATE",
+                "link": null
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "sam2_model",
+                "name": "sam2_model",
+                "type": "SAM2MODEL",
+                "links": null
+              },
+              {
+                "localized_name": "inference_state",
+                "name": "inference_state",
+                "type": "SAM2INFERENCESTATE",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              0,
+              0
+            ],
+            "widgets_values_named": {
+              "frame_index": 0,
+              "object_index": 0
+            }
+          },
+          {
+            "id": 22,
+            "type": "Sam2VideoSegmentation",
+            "pos": [
+              -2908.5949225393642,
+              133.7371636160376
+            ],
+            "size": [
+              277.015625,
+              78
+            ],
+            "flags": {},
+            "order": 9,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "Sam2VideoSegmentation"
+            },
+            "inputs": [
+              {
+                "localized_name": "sam2_model",
+                "name": "sam2_model",
+                "type": "SAM2MODEL",
+                "link": null
+              },
+              {
+                "localized_name": "inference_state",
+                "name": "inference_state",
+                "type": "SAM2INFERENCESTATE",
+                "link": null
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "mask",
+                "name": "mask",
+                "type": "MASK",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              true
+            ],
+            "widgets_values_named": {
+              "keep_model_loaded": true
+            }
+          },
+          {
+            "id": 26,
+            "type": "FeatherMask",
+            "pos": [
+              -2908.5949225393642,
+              284.8748767409915
+            ],
+            "size": [
+              270,
+              130
+            ],
+            "flags": {},
+            "order": 10,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "FeatherMask"
+            },
+            "inputs": [
+              {
+                "localized_name": "маска",
+                "name": "mask",
+                "type": "MASK",
+                "link": null
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "МАСКА",
+                "name": "MASK",
+                "type": "MASK",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "widgets_values_named": {
+              "left": 0,
+              "top": 0,
+              "right": 0,
+              "bottom": 0
+            }
+          },
+          {
+            "id": 25,
+            "type": "GrowMaskWithBlur",
+            "pos": [
+              -2394.584712778259,
+              72.1349555955635
+            ],
+            "size": [
+              299.84375,
+              246
+            ],
+            "flags": {},
+            "order": 11,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "GrowMaskWithBlur"
+            },
+            "inputs": [
+              {
+                "localized_name": "mask",
+                "name": "mask",
+                "type": "MASK",
+                "link": null
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "mask",
+                "name": "mask",
+                "type": "MASK",
+                "links": null
+              },
+              {
+                "localized_name": "mask_inverted",
+                "name": "mask_inverted",
+                "type": "MASK",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              0,
+              0,
+              true,
+              false,
+              0,
+              1,
+              1,
+              false
+            ],
+            "widgets_values_named": {
+              "expand": 0,
+              "incremental_expandrate": 0,
+              "tapered_corners": true,
+              "flip_input": false,
+              "blur_radius": 0,
+              "lerp_alpha": 1,
+              "decay_factor": 1,
+              "fill_holes": false
+            }
+          },
+          {
+            "id": 24,
+            "type": "Unimatch_OptFlowPreprocessor",
+            "pos": [
+              -2394.584712778259,
+              -142.5702576985235
+            ],
+            "size": [
+              270,
+              126
+            ],
+            "flags": {},
+            "order": 12,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "Unimatch_OptFlowPreprocessor"
+            },
+            "inputs": [
+              {
+                "localized_name": "image",
+                "name": "image",
+                "type": "IMAGE",
+                "link": null
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "OPTICAL_FLOW",
+                "name": "OPTICAL_FLOW",
+                "type": "OPTICAL_FLOW",
+                "links": null
+              },
+              {
+                "localized_name": "PREVIEW_IMAGE",
+                "name": "PREVIEW_IMAGE",
+                "type": "IMAGE",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              "gmflow-scale2-regrefine6-mixdata.pth",
+              false,
+              false
+            ],
+            "widgets_values_named": {
+              "ckpt_name": "gmflow-scale2-regrefine6-mixdata.pth",
+              "backward_flow": false,
+              "bidirectional_flow": false
+            }
+          },
+          {
+            "id": 23,
+            "type": "DWPreprocessor",
+            "pos": [
+              -2394.584712778259,
+              -469.2754709926105
+            ],
+            "size": [
+              299.591796875,
+              222
+            ],
+            "flags": {},
+            "order": 13,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "DWPreprocessor"
+            },
+            "inputs": [
+              {
+                "localized_name": "image",
+                "name": "image",
+                "type": "IMAGE",
+                "link": null
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "ИЗОБРАЖЕНИЕ",
+                "name": "IMAGE",
+                "type": "IMAGE",
+                "links": null
+              },
+              {
+                "localized_name": "POSE_KEYPOINT",
+                "name": "POSE_KEYPOINT",
+                "type": "POSE_KEYPOINT",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              "enable",
+              "enable",
+              "enable",
+              512,
+              "yolox_l.onnx",
+              "dw-ll_ucoco_384_bs5.torchscript.pt",
+              "disable"
+            ],
+            "widgets_values_named": {
+              "detect_hand": "enable",
+              "detect_body": "enable",
+              "detect_face": "enable",
+              "resolution": 512,
+              "bbox_detector": "yolox_l.onnx",
+              "pose_estimator": "dw-ll_ucoco_384_bs5.torchscript.pt",
+              "scale_stick_for_xinsr_cn": "disable"
+            }
+          },
+          {
+            "id": 27,
+            "type": "DownloadAndLoadGIMMVFIModel",
+            "pos": [
+              -1918.806650963615,
+              -469.2754709926105
+            ],
+            "size": [
+              291.1900390625,
+              106
+            ],
+            "flags": {},
+            "order": 14,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "DownloadAndLoadGIMMVFIModel"
+            },
+            "inputs": [],
+            "outputs": [
+              {
+                "localized_name": "gimmvfi_model",
+                "name": "gimmvfi_model",
+                "type": "GIMMVIF_MODEL",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              "gimmvfi_r_arb_lpips_fp32.safetensors",
+              "fp32",
+              false
+            ],
+            "widgets_values_named": {
+              "model": "gimmvfi_r_arb_lpips_fp32.safetensors",
+              "precision": "fp32",
+              "torch_compile": false
+            }
+          },
+          {
+            "id": 28,
+            "type": "GIMMVFI_interpolate",
+            "pos": [
+              -1918.806650963615,
+              -256.5382626338702
+            ],
+            "size": [
+              273.65234375,
+              174
+            ],
+            "flags": {},
+            "order": 15,
+            "mode": 0,
+            "properties": {
+              "Node name for S&R": "GIMMVFI_interpolate"
+            },
+            "inputs": [
+              {
+                "localized_name": "gimmvfi_model",
+                "name": "gimmvfi_model",
+                "type": "GIMMVIF_MODEL",
+                "link": null
+              },
+              {
+                "localized_name": "images",
+                "name": "images",
+                "type": "IMAGE",
+                "link": null
+              },
+              {
+                "localized_name": "seed",
+                "name": "seed",
+                "type": "INT",
+                "widget": {
+                  "name": "seed"
+                },
+                "link": 6
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "images",
+                "name": "images",
+                "type": "IMAGE",
+                "links": null
+              },
+              {
+                "localized_name": "flow_tensors",
+                "name": "flow_tensors",
+                "type": "IMAGE",
+                "links": null
+              }
+            ],
+            "widgets_values": [
+              1,
+              8,
+              0,
+              "randomize",
+              false
+            ],
+            "widgets_values_named": {
+              "ds_factor": 1,
+              "interpolation_factor": 8,
+              "seed": 0,
+              "control_after_generate": "randomize",
+              "output_flows": false
+            }
+          }
+        ],
+        "groups": [],
+        "links": [
+          {
+            "id": 6,
+            "origin_id": -10,
+            "origin_slot": 0,
+            "target_id": 28,
+            "target_slot": 2,
+            "type": "INT"
+          }
+        ],
+        "extra": {}
+      }
+    ]
+  },
+  "config": {},
+  "extra": {
+    "frontendVersion": "1.61.16",
+    "VHS_latentpreview": false,
+    "VHS_latentpreviewrate": 0,
+    "VHS_MetadataImage": true,
+    "VHS_KeepIntermediate": true,
+    "ds": {
+      "scale": 1.0354235895940913,
+      "offset": [
+        3956.684222027828,
+        888.4719057760844
+      ]
+    }
+  },
+  "version": 0.4,
+  "seed_widgets": {
+    "40": 0
+  }
+}
