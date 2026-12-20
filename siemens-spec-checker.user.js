@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Siemens: сверка характеристик (siemens-centre ↔ BSH)
 // @namespace    siemens.centre.spec-checker
-// @version      1.3.0
+// @version      1.3.1
 // @description  Сверка siemens-centre.ru с siemens-home.bsh-group.com: все локали (где найдено / где нет), переключение источника, перевод оф. значений, вердикт «почему», подсветка каждой ячейки, CSV.
 // @author       internal
 // @match        https://siemens-centre.ru/*
@@ -19,7 +19,7 @@
 (function () {
 'use strict';
 
-const VER = '1.3.0';
+const VER = '1.3.1';
 const OFF = 'https://www.siemens-home.bsh-group.com';
 const FETCH_MS = 22000, OVERALL_MS = 180000, CACHE_TTL = 24 * 3600 * 1000, BATCH = 4;
 
@@ -1180,6 +1180,7 @@ GM_addStyle(`
   display:inline-flex;align-items:center;justify-content:center;padding:8px;transition:.15s;flex-shrink:0}
 #sc-close:hover{color:#ff5d5d;border-color:#ff5d5d}
 #sc-close svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+#sc-vpn-note{flex:none;padding:9px 15px;background:#302716;color:#ffdb99;border-bottom:1px solid #725625;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
 #sc-body{overflow-y:auto;padding:16px;flex:1}
 #sc-body::-webkit-scrollbar,.sc-scroll::-webkit-scrollbar{width:10px;height:10px}
 #sc-body::-webkit-scrollbar-track,.sc-scroll::-webkit-scrollbar-track{background:#06141a}
@@ -1294,7 +1295,7 @@ root.innerHTML = '<button id="sc-toggle"><span class="led"></span><span id="sc-t
   '<div id="sc-panel"><div id="sc-head"><div class="logo">S</div><b>Siemens&nbsp;Сверка</b><span class="ver">v' + VER + '</span>' +
   '<button id="sc-all" class="sc-hbtn" title="Проверять все локали и показывать, где найдено / где нет">' + SVG.globe + 'Все локали</button>' +
   '<button id="sc-tr" class="sc-hbtn on" title="Показывать перевод оф. значений">Перевод</button>' +
-  '<span class="st" id="sc-st">idle</span><button id="sc-close" title="Закрыть">' + SVG.close + '</button></div><div id="sc-body"></div></div>' +
+  '<span class="st" id="sc-st">idle</span><button id="sc-close" title="Закрыть">' + SVG.close + '</button></div><div id="sc-vpn-note" role="note">Если скрипт не нашёл товар на сайте Siemens, попробуйте включить VPN и повторить сверку.</div><div id="sc-body"></div></div>' +
   '<div id="sc-toast"></div>';
 document.body.appendChild(root);
 const $ = id => document.getElementById(id);
