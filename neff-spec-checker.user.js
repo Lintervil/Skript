@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NEFF: сверка характеристик (neff-centre ↔ neff-home)
 // @namespace    neff.centre.spec-checker
-// @version      1.1.0
+// @version      1.1.1
 // @description  Сверка neff-centre.ru с neff-home.com: все локали (где найдено / где нет), переключение источника, перевод оф. значений, вердикт «почему», подсветка каждой ячейки карточки и страницы сравнения, CSV. Прямой поиск NEFF, резервные адреса категорий.
 // @author       internal
 // @match        https://neff-centre.ru/*
@@ -20,7 +20,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const VER = '1.1.0';
+const VER = '1.1.1';
 const OFF = 'https://www.neff-home.com';
 const FETCH_MS = 25000, OVERALL_MS = 240000, CACHE_TTL = 24 * 3600 * 1000, BATCH = 4;
 const PROXIES = [
@@ -1134,6 +1134,7 @@ GM_addStyle(`
 .nc-hbtn.on{color:#04222b;background:#00c2c7;border-color:#00c2c7}
 #nc-close{background:#0d2530;border:1px solid #1b4152;color:#7fa8b3;width:32px;height:32px;border-radius:9px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:8px}
 #nc-close svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+#nc-vpn-note{flex:none;padding:9px 15px;background:#302716;color:#ffdb99;border-bottom:1px solid #725625;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
 #nc-body{overflow-y:auto;padding:16px;flex:1}
 #nc-body::-webkit-scrollbar,.nc-scroll::-webkit-scrollbar{width:10px}
 #nc-body::-webkit-scrollbar-thumb,.nc-scroll::-webkit-scrollbar-thumb{background:linear-gradient(#00c2c7,#007a8a);border-radius:99px;border:2px solid #06141a}
@@ -1210,7 +1211,7 @@ root.innerHTML = '<button id="nc-toggle"><span class="led"></span><span id="nc-t
  '<button id="nc-all" class="nc-hbtn" title="Проверять все локали">' + SVG.globe + 'Все локали</button>' +
  '<button id="nc-proxy" class="nc-hbtn" title="Резервный прокси при сетевой ошибке">Прокси</button>' +
  '<button id="nc-tr" class="nc-hbtn on">Перевод</button>' +
- '<span class="st" id="nc-st">idle</span><button id="nc-close">' + SVG.close + '</button></div><div id="nc-body"></div></div>' +
+ '<span class="st" id="nc-st">idle</span><button id="nc-close">' + SVG.close + '</button></div><div id="nc-vpn-note" role="note">Если скрипт не нашёл товар на сайте NEFF, попробуйте включить VPN и повторить сверку.</div><div id="nc-body"></div></div>' +
  '<div id="nc-toast"></div>';
 document.body.appendChild(root);
 const $ = id => document.getElementById(id);
