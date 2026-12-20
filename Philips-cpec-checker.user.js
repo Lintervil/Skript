@@ -1,28 +1,30 @@
 // ==UserScript==
-// @name         Philips-TV: сверка характеристик (Samsung / LG / TCL / Philips)
+// @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      3.3.3
-// @description  v3.3.3: добавлено распознавание телевизоров Philips серии PQS (например, 75PQS9001 и 65PQS9001); сохранена защита от редиректа на каталог вместо карточки.
+// @version      3.6.1
+// @description  Philips Edition. Семантическая проверка характеристик Philips (и базово Samsung, LG, TCL): Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика.
 // @author       internal
 // @match        https://philips-tv.ru/*
 // @match        https://www.philips-tv.ru/*
-// @connect      www.samsung.com
-// @connect      samsung.com
-// @connect      www.lg.com
-// @connect      lg.com
-// @connect      www.tcl.com
-// @connect      tcl.com
-// @connect      www.philips.co.uk
 // @connect      philips.co.uk
-// @connect      www.philips.com
+// @connect      www.philips.co.uk
 // @connect      philips.com
+// @connect      www.philips.com
+// @connect      philips.bg
+// @connect      www.philips.bg
+// @connect      philips.ua
+// @connect      www.philips.ua
+// @connect      acc.philips.ua
+// @connect      philips.ie
+// @connect      www.philips.ie
+// @connect      acc.philips.ie
+// @connect      samsung.com
+// @connect      www.samsung.com
+// @connect      lg.com
+// @connect      www.lg.com
+// @connect      tcl.com
+// @connect      www.tcl.com
 // @connect      r.jina.ai
-// @connect      api.allorigins.win
-// @connect      api.codetabs.com
-// @connect      corsproxy.io
-// @connect      html.duckduckgo.com
-// @connect      lite.duckduckgo.com
-// @connect      www.bing.com
 // @grant        GM_xmlhttpRequest
 // @grant        GM_addStyle
 // @grant        GM_setValue
@@ -33,1305 +35,4982 @@
 // @grant        GM_setClipboard
 // @run-at       document-idle
 // ==/UserScript==
+
 (function () {
-'use strict';
-const VER = '3.3.1';
-const FETCH_MS = 22000, OVERALL_MS = 200000, CACHE_TTL = 12 * 3600 * 1000;
-const READER = u => 'https://r.jina.ai/' + u;
-const RELAYS = [
-u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u),
-u => 'https://corsproxy.io/?' + encodeURIComponent(u),
-u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u)
-];
-let useReader = GM_getValue('pt_reader', true);
-let showTr = GM_getValue('pt_tr', true);
-const LOG = [];
-const log = m => { LOG.push(m); if (LOG.length > 80) LOG.shift(); };
+    'use strict';
 
-/* ==================== УТИЛИТЫ ==================== */
-const clean = s => String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
-const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-const norm = s => clean(s).toLowerCase().replace(/ё/g, 'е').replace(/[™®«»"']/g, '').replace(/х/g, 'x').trim();
-const nums = s => { const m = String(s == null ? '' : s).replace(/,/g, '.').match(/\d+(?:\.\d+)?/g); return m ? m.map(Number) : []; };
-const num1 = s => { const a = nums(s); return a.length ? a[0] : null; };
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const YES = /^(да|есть|yes|в комплекте|включено|встроен|встроена|поддерживается|\+|●|true)(\s|,|\.|$)/i;
-const NO = /^(нет|no|отсутствует|не поддерживается|—|-|false|n\/a)(\s|,|\.|$)/i;
-const isYes = s => YES.test(clean(s));
-const isNo = s => NO.test(clean(s));
-function textOf(el) {
-if (!el) return '';
-const c = el.cloneNode(true);
-c.querySelectorAll('script,style,svg,img,sup,.pt-inline,.pt-marks').forEach(n => n.remove());
-c.querySelectorAll('br').forEach(b => b.replaceWith(' '));
-return clean(c.textContent);
-}
-function brText(el) {
-if (!el) return '';
-const segs = []; let cur = [];
-el.childNodes.forEach(n => { if (n.nodeName === 'BR') { segs.push(cur.join('')); cur = []; } else cur.push(n.textContent); });
-segs.push(cur.join(''));
-return segs.map(clean).filter(Boolean).join('; ');
-}
-function stemRu(w) { return w.replace(/(ами|ями|ого|его|ому|ему|ыми|ими|ой|ей|ая|яя|ое|ее|ые|ие|ый|ий|ов|ев|ом|ем|ам|ям|ах|ях|у|ю|а|я|ы|и|е|о|ь|й)$/, ''); }
-function tokens(s) { return norm(s).split(/[^а-яеa-z0-9]+/).filter(t => t.length > 2).map(stemRu); }
-function itemSimilar(a, b) {
-const na = norm(a), nb = norm(b);
-if (!na || !nb) return false;
-if (na === nb || na.includes(nb) || nb.includes(na)) return true;
-const A = tokens(a), B = tokens(b);
-if (!A.length || !B.length) return false;
-const hit = A.filter(t => B.some(u => u === t || u.startsWith(t) || t.startsWith(u))).length;
-return hit >= Math.min(A.length, B.length);
-}
-function copyText(s) { try { GM_setClipboard(String(s == null ? '' : s), 'text'); } catch (e) { navigator.clipboard && navigator.clipboard.writeText(String(s == null ? '' : s)); } }
+    /* =========================================================
+       01. НАСТРОЙКИ
+    ========================================================= */
 
-/* ==================== ТЕХ-ТЕРМИНЫ ==================== */
-const TERM_ALIASES = [
-[/motion xcelerator|плавное движени|motion pro|oled motion|auto motion plus|motion booster|улучшение плавности|motion enhancer|идеальное естественное движение|MEMC|FRC/i, 'motion'],
-[/\bearc\b|\barc\b|канал возврата|return ch|audio return/i, 'arc'],
-[/\ballm\b|низкой задержки|auto low latency|автовключение игрового/i, 'allm'],
-[/\bvrr\b|переменн\w* частот|variable refresh/i, 'vrr'],
-[/\bqms\b|quick media/i, 'qms'],
-[/\bqft\b|быстрая транспортировка/i, 'qft'],
-[/freesync/i, 'freesync'],
-[/g-?sync/i, 'gsync'],
-[/\bhdcp\b/i, 'hdcp'],
-[/4k|3840|2160|ultra ?hd|\buhd\b/i, '4k'],
-[/8k|7680|4320/i, '8k'],
-[/full ?hd|1920 ?x ?1080|\bfhd\b/i, 'fhd'],
-[/dolby vision/i, 'dolbyvision'],
-[/dolby atmos/i, 'atmos'],
-[/dolby digital/i, 'dolbydigital'],
-[/hdr10\+|hdr 10\+/i, 'hdr10plus'],
-[/\bhdr10\b/i, 'hdr10'],
-[/\bhlg\b/i, 'hlg'],
-[/\bairplay\b/i, 'airplay'],
-[/google cast|chromecast/i, 'cast'],
-[/miracast|screen mirroring|дублирование экрана|mobile to tv|со смартфона на тв|screen share/i, 'mirror'],
-[/sound mirroring|трансляция звука|вывод тв звука/i, 'soundmirror'],
-[/tap view|просмотр в одно касание/i, 'tapview'],
-[/wireless tv on|беспроводное включение/i, 'wifion'],
-[/wi-?fi direct/i, 'wifidirect'],
-[/bluetooth low energy|\bble\b/i, 'ble'],
-[/\bots\b|следующий за объектом|object tracking/i, 'ots'],
-[/q-?symphony|wow orchestra|sound sync/i, 'symphony'],
-[/multi ?view|мультивью/i, 'multiview'],
-[/\bpvr\b|записи программ|timeshift/i, 'pvr'],
-[/\bepg\b|телегид|programme guide/i, 'epg'],
-[/телетекст|teletext|ttxt/i, 'teletext'],
-[/\bhevc\b|h\.?265/i, 'hevc'],
-[/\bav1\b/i, 'av1'],
-[/\bvp9\b/i, 'vp9'],
-[/\bmkv\b/i, 'mkv'],
-[/\bavi\b/i, 'avi'],
-[/\bmp3\b/i, 'mp3'],
-[/\bflac\b/i, 'flac'],
-[/\bwav\b/i, 'wav'],
-[/\baac\b/i, 'aac'],
-[/\bsrt\b/i, 'srt'],
-[/\bssa\b/i, 'ssa'],
-[/\bass\b/i, 'ass'],
-[/\bsub\b/i, 'sub'],
-[/\bsmi\b/i, 'smi'],
-[/\btxt\b/i, 'txt'],
-[/\bjpeg\b|\bjpg\b/i, 'jpeg'],
-[/\bpng\b/i, 'png'],
-[/\bbmp\b/i, 'bmp'],
-[/\bgif\b/i, 'gif'],
-[/\bheif\b/i, 'heif'],
-[/game ?bar|игровая панель|game dashboard|game optimizer|оптимизатор игр/i, 'gamebar'],
-[/hgig/i, 'hgig'],
-[/minecraft/i, 'minecraft'],
-[/-supreme uhd dimming|микро затемнение|микрозатемнение|micro dimming|uhd dimming|local dimming|pixel dimming|precision dimming|премиальное микрозатемнение/i, 'dimming'],
-[/real depth enhancer|усилитель контрастности|усилитель глубины|micro контраст/i, 'depth'],
-[/color booster|усилитель цвета|quantum dot|квантов\w* точ|100% цветовой|color expert/i, 'color'],
-[/upscal|масштабировани/i, 'upscale'],
-[/filmmaker|режиссер/i, 'filmmaker'],
-[/eyecomfort|eye comfort/i, 'eye'],
-[/calman|калибров|calibrat/i, 'calib'],
-[/tizen/i, 'tizen'],
-[/webos/i, 'webos'],
-[/google tv|android tv/i, 'googletv'],
-[/titan os|титан ос/i, 'titan'],
-[/\bdvb-t2\b|\bt2\b/i, 'dvbt2'],
-[/\bdvb-c\b/i, 'dvbc'],
-[/\bdvb-s2?\b/i, 'dvbs'],
-[/ci\+|ci плюс|common interface/i, 'ciplus'],
-[/\bhbbtv\b/i, 'hbbtv'],
-[/magic remote/i, 'magic'],
-[/smartthings|matter hub|умный дом|smart home/i, 'smartthings'],
-[/zigbee|thread/i, 'zigbee'],
-[/slimfit cam/i, 'slimfit'],
-[/one connect|zero connect/i, 'oneconnect'],
-[/без зазора|no gap|slim fit wall/i, 'nogap'],
-[/full motion slim/i, 'fms'],
-[/y20 studio|опциональных подставок/i, 'studio'],
-[/датчик освещенности|ambient light|light sensor|eco sensor/i, 'lightsensor'],
-[/автовыключение|auto power off/i, 'autooff'],
-[/экономичн\w* режим|eco mode|энергосбереж|автоэкономии/i, 'eco'],
-[/генеративные обои/i, 'genwall'],
-[/music wall/i, 'musicwall'],
-[/360 video/i, '360video'],
-[/караоке|karaoke/i, 'karaoke'],
-[/режим футбол|soccer|football mode/i, 'soccer'],
-[/магазин искусства|art store/i, 'artstore'],
-[/режим «картина»|art mode/i, 'artmode'],
-[/датчик движения|motion sensor/i, 'motionsensor'],
-[/матовый|glare free|безбликовый|anti.?reflect/i, 'glarefree'],
-[/\bipv6\b/i, 'ipv6'],
-[/connect ?share/i, 'connectshare'],
-[/rs-?232/i, 'rs232'],
-[/клавиатур|keyboard|мышь|mouse|контроллер/i, 'hid'],
-[/голосовой гид|voice guide/i, 'voiceguide'],
-[/субтитр|closed caption|subtitle/i, 'subs'],
-[/высокий контраст|high contrast/i, 'hicontrast'],
-[/инверсия цвет|color inversion/i, 'invert'],
-[/оттенки серого|grayscale/i, 'gray'],
-[/адаптивная громкость|adaptive sound|avl/i, 'adaptive'],
-[/усилен\w* голоса|active voice|clear voice|\bava\b|усиление вокала|диалоги/i, 'voice'],
-[/360 аудио|360 audio/i, '360audio'],
-[/multiroom/i, 'multiroom'],
-[/ночной режим|night mode/i, 'night'],
-[/\bdts\b/i, 'dts'],
-[/голосовой помощник|voice assistant|alexa|bixby|google ассистент/i, 'assistant'],
-[/hands-?free|громкой связи/i, 'handsfree'],
-[/ai picture pro/i, 'aipicture'],
-[/динамическое отображение тонов|tone mapping/i, 'tonemap'],
-[/жанр контента|genre/i, 'genre'],
-[/ai object remastering|восстановление объекта/i, 'remaster'],
-[/hdr ремастеринг|hdr remaster/i, 'hdrremaster'],
-[/lg shield/i, 'shield'],
-[/ai чатбот|chatbot/i, 'chatbot'],
-[/apple home/i, 'applehome'],
-[/usb-камер/i, 'usbcam'],
-[/always ready|мультимедиа.*галерея/i, 'alwaysready'],
-[/ai voice id|распознавание голоса/i, 'voiceid'],
-[/игровой портал|gaming portal/i, 'gameportal'],
-[/game master/i, 'gamemaster']
-];
-function tagsOf(s) { const t = norm(s), out = new Set(); TERM_ALIASES.forEach(([re, tag]) => { if (re.test(t)) out.add(tag); }); return out; }
-function tagMatch(a, b) { const A = tagsOf(a); if (!A.size) return false; const B = tagsOf(b); for (const t of A) if (B.has(t)) return true; return false; }
+    const VERSION = '3.6.1';
 
-/* ==================== ПЕРЕВОД ==================== */
-const TR = [['yes','да'],['no','нет'],['diagonal screen size (inch)','диагональ экрана'],['display resolution','разрешение экрана'],['panel resolution','разрешение панели'],['panel technology','тип панели'],['picture enhancement','улучшение изображения'],['picture engine','процессор изображения'],['processor','процессор'],['hdr support','поддержка HDR'],['brightness','яркость'],['contrast ratio','контрастность'],['viewing angle','угол обзора'],['refresh rate','частота обновления'],['ambient light sensor','датчик освещенности'],['filmmaker mode','режиссёрский режим'],['output power (rms)','выходная мощность'],['speaker configuration','конфигурация динамиков'],['operating system','операционная система'],['web browser','веб-браузер'],['voice assistant','голосовой помощник'],['number of hdmi connections','количество HDMI'],['number of usb ports','количество USB'],['digital tv reception','цифровой ТВ-приём'],['common interface','разъём CI'],['electronic programme guide','электронный телегид'],['power consumption','потребляемая мощность'],['standby power consumption','энергопотребление в режиме ожидания'],['energy efficiency class','класс энергоэффективности'],['dimensions','габариты'],['weight','вес'],['vesa wall mount compatible','крепление VESA'],['included accessories','комплектация'],['remote control','пульт ДУ'],['power cable','сетевой кабель'],['warranty','гарантия'],['colour','цвет'],['color','цвет'],['bezel','рамка'],['black','чёрный'],['white','белый'],['silver','серебристый'],['graphite','графит'],['titanium','титан'],['inch','дюйм'],['inches','дюймы'],['cm','см'],['mm','мм'],['kg','кг'],['watt','Вт'],['hz','Гц']];
-const TRS = TR.slice().sort((a, b) => b[0].length - a[0].length);
-const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function trText(s) {
-const t = clean(s); if (!t) return '';
-let out = t;
-for (const [f, to] of TRS) { if (f.length < 2) continue; out = out.replace(new RegExp(/^[a-z0-9 ()+\/-]+$/.test(f) ? '\\b' + escRe(f) + '\\b' : escRe(f), 'gi'), to); }
-return out.toLowerCase() === t.toLowerCase() ? '' : out.trim();
-}
+    const CONFIG = {
+        cachePrefix: 'pt361_',
+        cacheTTL: 12 * 60 * 60 * 1000,
+        requestTimeout: 16000,
+        readerTimeout: 35000,
+        overallTimeout: 120000,
+        maxCandidates: 12,
+        minPhilipsFields: 4,
+        minOtherFields: 4,
+        maxLog: 500
+    };
 
-/* ==================== НАШ ФРОНТ ==================== */
-const SKIP = /^(ean13|глав склад|новинка|sale|ym|seo|маржа|аксессуары|к этой модели|похожие модели|фотографии|видео|документация|описание|иконки|лейблы|бренд|модель|_unid|стоимость доставки|склад|я\.маркет|поисковой индекс|артикул|видеообложка|мрц|оценка|полный обзор|популярные|основные преимущества|символьный код|сортировка|активность|линейка|интерьерная серия|гарантия|страна производства|год модели)/i;
-function parseOurs(doc) {
-const specs = {}, grouped = {};
-const add = (n, v, g) => {
-n = clean(n).replace(/:$/, ''); v = clean(v);
-if (!n || !v) return;
-if (!(n in specs)) specs[n] = v;
-if (g) { (grouped[g] = grouped[g] || {}); if (!(n in grouped[g])) grouped[g][n] = v; }
-};
-doc.querySelectorAll('.props-list__item').forEach(li => {
-const ps = li.querySelectorAll('.props-list__item-value');
-if (ps.length < 2) return;
-const acc = li.closest('.accordeons__item, .accordeon');
-const g = acc ? clean(textOf(acc.querySelector('.accordeon__title'))) : 'Прочее';
-add(textOf(ps[0]), brText(ps[1]) || textOf(ps[1]), g || 'Прочее');
-});
-doc.querySelectorAll('.characteristics__row, .spec-row').forEach(row => {
-const n = row.querySelector('.characteristics__name, .spec-name, .name');
-const v = row.querySelector('.characteristics__property, .spec-value, .value');
-if (!n || !v) return;
-const lis = v.querySelectorAll('li');
-add(textOf(n), lis.length ? [...lis].map(li => clean(textOf(li))).join('; ') : textOf(v));
-});
-return { title: clean(textOf(doc.querySelector('h1'))) || clean(doc.title), specs, grouped };
-}
-function detectBrand(specs, title, url) {
-const bf = Object.keys(specs).find(k => /^бренд$|^производитель$|^марка$/i.test(k));
-const explicit = bf ? norm(specs[bf]) : '';
-const source = [String(url || ''), String(title || '')].join(' ').toLowerCase();
-const identify = value => {
-if (/^(samsung|самсунг)$/.test(value)) return 'samsung';
-if (/^(lg|эльджи|элджи)$/.test(value)) return 'lg';
-if (/^tcl$/.test(value)) return 'tcl';
-if (/^(philips|филипс)$/.test(value)) return 'philips';
-return null;
-};
-if (explicit) {
-const b = identify(explicit);
-if (b) return b;
-}
-const fromUrl = identify((String(url || '').match(/(?:^|[/.])([a-z]+)(?:[/.]|$)/i) || [])[1]?.toLowerCase() || '');
-if (fromUrl) return fromUrl;
-const modelSignals = [
-['samsung', MODEL_RE.samsung], ['lg', MODEL_RE.lg], ['tcl', MODEL_RE.tcl], ['philips', MODEL_RE.philips]
-].filter(([, re]) => re.test(source));
-if (modelSignals.length === 1) return modelSignals[0][0];
-const matches = [
-['samsung', /samsung|самсунг/i], ['lg', /(?:^|[^a-z])lg(?:[^a-z]|$)|элджи/i],
-['tcl', /(?:^|[^a-z])tcl(?:[^a-z]|$)/i], ['philips', /philips|филипс/i]
-].filter(([, re]) => re.test(String(title || '')));
-return matches.length === 1 ? matches[0][0] : null;
-}
-const MODEL_RE = {
-samsung: /\b((?:QE|UE|GU|TQ|GQ|UA|LS|QN)\d{2}[A-Z0-9]{4,14})\b/i,
-lg: /\b((?:OLED\d{2}|QNED\d{2}|\d{2}(?:OLED|QNED|NANO|UR|UQ|UP|UM|UN|SM|SK|SJ|ART|W|G|M|C|B|N|L))[A-Z0-9]{2,12})\b/i,
-tcl: /\b(\d{2}[CPVXSAQM]\d{3,4}[A-Z0-9]{0,6})\b/i,
-philips: /\b(\d{2}(?:PUS|PQS|PML|OLED|PHD|PUT|PMS|MLED|HFL|THE)\d{3,5}(?:\/\d{2})?)\b/i
-};
-function extractModel(brand, title, url, specs) {
-const cands = [specs['Модель'] || '', specs['Артикул'] || '', specs['Я.Маркет: модель'] || '', title, decodeURIComponent(url || '')];
-for (const c of cands) { if (c && MODEL_RE[brand]) { const m = String(c).match(MODEL_RE[brand]); if (m) return m[1].toUpperCase(); } }
-for (const c of cands) { const m = String(c || '').match(/\b([A-Z]{2,6}\d{2,6}[A-Z0-9\/]{2,14})\b/); if (m) return m[1].toUpperCase(); }
-return '';
-}
-function modelVariants(brand, m) {
-if (!m || !brand || !MODEL_RE[brand]) return [];
-const out = [m];
-if (brand === 'lg') { const core = m.replace(/[0-9]?[A-Z]{2,3}$/, ''); if (core.length >= 6 && core !== m) out.push(core); }
-if (brand === 'samsung' && !/XRU$|UXRU$|AUXRU$|UXPY$|AUXPY$/.test(m)) out.push(m + 'XRU');
-if (brand === 'philips' && !/\//.test(m)) out.push(m + '/12');
-return [...new Set(out)];
-}
+    const BRANDS = {
+        philips: {
+            title: 'Philips',
+            hosts: [
+                'philips.co.uk',
+                'philips.com',
+                'philips.bg',
+                'philips.ua',
+                'acc.philips.ua',
+                'philips.ie',
+                'acc.philips.ie'
+            ]
+        },
+        samsung: {
+            title: 'Samsung',
+            hosts: ['samsung.com']
+        },
+        lg: {
+            title: 'LG',
+            hosts: ['lg.com']
+        },
+        tcl: {
+            title: 'TCL',
+            hosts: ['tcl.com']
+        }
+    };
 
-/* ==================== ТРАНСПОРТ ==================== */
-function gmFetch(url, ms, hdr) {
-ms = ms || FETCH_MS;
-return new Promise(res => {
-let done = false; const fin = v => { if (!done) { done = true; res(v); } };
-try {
-GM_xmlhttpRequest({ method: 'GET', url, timeout: ms, headers: Object.assign({ Accept: 'text/html,text/plain,*/*;q=0.8', 'Accept-Language': 'ru,en;q=0.9' }, hdr || {}),
-onload: r => fin({ status: r.status, text: r.responseText || '', finalUrl: r.finalUrl || url }),
-onerror: () => fin({ status: 0, text: '' }), ontimeout: () => fin({ status: -1, text: '' }) });
-} catch (e) { fin({ status: 0, text: '' }); }
-setTimeout(() => fin({ status: -1, text: '' }), ms + 2500);
-});
-}
-const cGet = k => { try { const o = JSON.parse(GM_getValue('pt3_' + k, 'null')); if (!o) return null; if (Date.now() - o.t > CACHE_TTL) return null; return o.d; } catch (e) { return null; } };
-const cSet = (k, d) => { try { GM_setValue('pt3_' + k, JSON.stringify({ t: Date.now(), d })); } catch (e) {} };
-async function getPage(url, deep, waitSel) {
-const ck = 'raw:' + url + (waitSel ? '#w' : '');
-const hit = cGet(ck); if (hit) return hit;
-const one = async (u, tag, ms, hdr) => {
-const r = await gmFetch(u, ms, hdr);
-if (r.status === 200 && r.text && r.text.length > 400) return { html: r.text, url: r.finalUrl || url, via: tag };
-if (r.status === 404) return { nf: 1 };
-return null;
-};
-let v = await one(url, 'direct', 16000);
-if (v) { log('✓ direct ' + url.slice(0, 78)); cSet(ck, v); return v; }
-if (!v || !v.nf) {
-for (let i = 0; i < RELAYS.length; i++) {
-v = await one(RELAYS[i](url), 'relay' + (i + 1), 28000);
-if (v && !v.nf) { log('✓ relay' + (i + 1) + ' ' + url.slice(0, 70)); cSet(ck, v); return v; }
-if (v && v.nf) break;
-}
-}
-if (deep && useReader) {
-const hdr = { 'X-Return-Format': 'html', 'X-Timeout': '25' };
-if (waitSel) hdr['X-Wait-For-Selector'] = waitSel;
-v = await one(READER(url), 'reader', 55000, hdr);
-if (v) { log('✓ reader ' + url.slice(0, 70)); cSet(ck, v); return v; }
-}
-log('✗ ' + url.slice(0, 92));
-return { err: 1 };
-}
-function decodeUrls(s) { return String(s || '').replace(/%3A/gi, ':').replace(/%2F/gi, '/').replace(/%2E/gi, '.').replace(/&amp;/g, '&'); }
-function linksWith(host, needle, text) {
-const dec = decodeUrls(text);
-const nl = needle.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const re = new RegExp('https?:\\/\\/(?:www\\.)?' + host.replace(/\./g, '\\.') + '\\/[A-Za-z0-9\\-_\\/\\.]*' + nl + '[A-Za-z0-9\\-_\\/\\.]*', 'gi');
-const out = []; let m;
-while ((m = re.exec(dec))) { const u = m[0].replace(/[)"'<>,\\]+$/g, ''); if (u && !out.includes(u)) out.push(u); }
-return out;
-}
+    const STATUS = {
+        ok: {
+            title: 'Подтверждено',
+            icon: '✓',
+            color: '#35d58a'
+        },
+        diff: {
+            title: 'Расхождение',
+            icon: '✕',
+            color: '#ff626c'
+        },
+        partial: {
+            title: 'Частично',
+            icon: '⚠',
+            color: '#ffb547'
+        },
+        only_ours: {
+            title: 'Нет подтверждения',
+            icon: '○',
+            color: '#a0b4c0'
+        },
+        only_official: {
+            title: 'Можно добавить',
+            icon: '+',
+            color: '#50b7ff'
+        },
+        unknown: {
+            title: 'Уточнить',
+            icon: '?',
+            color: '#c89cff'
+        },
+        ambiguous: {
+            title: 'Неоднозначно',
+            icon: '≈',
+            color: '#ffdb66'
+        }
+    };
 
-/* ==================== БРЕНДЫ ==================== */
-const SAM_CATS = ['/ru/tvs/all-tvs/', '/ru/tvs/oled-tv/', '/ru/tvs/neo-qled/', '/ru/tvs/qled-tv/', '/ru/tvs/crystal-uhd/', '/ru/tvs/mini-led/', '/ru/lifestyle-tvs/the-frame/', '/ru/lifestyle-tvs/the-serif/', '/ru/lifestyle-tvs/the-sero/', '/ru/lifestyle-tvs/the-terrace/'];
-function samsungGuess(model) {
-const m = model.toUpperCase();
-const g = m.match(/^(QE|UE|GU|TQ|GQ|UA|LS)(\d{2})([A-Z0-9]+)$/);
-if (!g) return [];
-const size = g[2], rest = g[3], fam = rest.slice(0, 4).toLowerCase();
-const full = /XRU$|UXRU$|AUXRU$|UXPY$|AUXPY$/.test(m) ? m.toLowerCase() : m.toLowerCase() + 'xru';
-const cats = /^LS/.test(m) ? ['/ru/lifestyle-tvs/the-frame/', '/ru/lifestyle-tvs/the-serif/', '/ru/lifestyle-tvs/the-sero/']
-: /^QN/.test(m) ? ['/ru/tvs/neo-qled/', '/ru/tvs/mini-led/']
-: /S\d/.test(rest) ? ['/ru/tvs/oled-tv/'] : ['/ru/tvs/qled-tv/', '/ru/tvs/crystal-uhd/', '/ru/tvs/neo-qled/'];
-const out = [];
-cats.forEach(c => { out.push('https://www.samsung.com' + c + fam + '-' + size + '-inch-' + full + '/'); out.push('https://www.samsung.com' + c + fam + '-' + size + '-inch-' + m.toLowerCase() + '/'); });
-return out;
-}
-const BRAND_CFG = {
-samsung: { title: 'Samsung', host: 'www.samsung.com', origin: 'https://www.samsung.com',
-search: m => ['https://www.samsung.com/ru/aisearch/?searchvalue=' + encodeURIComponent(m), 'https://www.samsung.com/ru/search/?searchvalue=' + encodeURIComponent(m)],
-cats: SAM_CATS.map(p => 'https://www.samsung.com' + p), guess: samsungGuess, minSpecs: 12, waitSel: '.pdd32-product-spec__content-item', parse: parseSamsung },
-lg: { title: 'LG', host: 'www.lg.com', origin: 'https://www.lg.com',
-search: m => ['https://www.lg.com/ru/search?search=' + encodeURIComponent(m), 'https://www.lg.com/ru/search/search-support?search=' + encodeURIComponent(m), 'https://www.lg.com/ru/search.html?search=' + encodeURIComponent(m)],
-cats: ['https://www.lg.com/ru/televisions/', 'https://www.lg.com/ru/tvs/', 'https://www.lg.com/ru/business/hotel-tv/', 'https://www.lg.com/ru/business/', 'https://www.lg.com/ru/televisions/all-tvs/'],
-guess: m => { const l = m.toLowerCase(); return ['https://www.lg.com/ru/televisions/lg-' + l, 'https://www.lg.com/ru/televisions/lg-' + l + '/', 'https://www.lg.com/ru/tvs/lg-' + l, 'https://www.lg.com/ru/business/hotel-tv/lg-' + l, 'https://www.lg.com/ru/business/hotel-tv/lg-' + l + '/', 'https://www.lg.com/ru/business/lg-' + l, 'https://www.lg.com/ru/televisions/' + l]; }, minSpecs: 12, waitSel: '.tech-spacs dl', parse: parseLG },
-tcl: { title: 'TCL', host: 'www.tcl.com', origin: 'https://www.tcl.com',
-search: m => ['https://www.tcl.com/ru/ru/search?query=' + encodeURIComponent(m)],
-cats: ['https://www.tcl.com/ru/ru/tvs', 'https://www.tcl.com/ru/ru/products/tv'],
-guess: m => { const s = (m.match(/\d{2}([CPVXSAQM]\d{3,4})/i) || [])[1] || m; return ['https://www.tcl.com/ru/ru/tvs/' + s.toLowerCase(), 'https://www.tcl.com/ru/ru/tvs/' + m.toLowerCase()]; }, minSpecs: 8, waitSel: '.feature-item', parse: parseTCL },
-philips: { title: 'Philips', host: 'www.philips.co.uk', origin: 'https://www.philips.co.uk',
-search: m => ['https://www.philips.co.uk/c-w/search?q=' + encodeURIComponent(m), 'https://www.philips.co.uk/search?q=' + encodeURIComponent(m)],
-cats: ['https://www.philips.co.uk/c-m-so/televisions', 'https://www.philips.co.uk/c-m-so/oled-tv', 'https://www.philips.co.uk/c-m-so/ambilight-tv'],
-guess: m => { const u = m.replace('/', '_'); return ['https://www.philips.co.uk/c-p/' + u + '/', 'https://www.philips.co.uk/c-p/' + u.toLowerCase() + '/', 'https://www.philips.co.uk/c-p/' + u + '_12/', 'https://www.philips.co.uk/c-p/' + u + '_12', 'https://www.philips.co.uk/c-p/' + u + '/specifications']; }, minSpecs: 20, waitSel: '[data-testid^="specification-section-item"]', parse: parsePhilips }
-};
+    let useReader = GM_getValue('pt361_reader', false);
+    let showTranslation = GM_getValue('pt361_translation', true);
 
-/* ==================== ПАРСЕРЫ ОФ. ==================== */
-function jsonPairs(o, into, d) {
-d = d || 0; if (d > 9 || !o) return;
-if (Array.isArray(o)) { o.forEach(x => jsonPairs(x, into, d + 1)); return; }
-if (typeof o !== 'object') return;
-const n = o.name || o.label || o.title || o.key || o.attributeName;
-const v = o.value || o.val || o.text || o.attributeValue;
-if (typeof n === 'string' && v != null && typeof v !== 'object') { const k = clean(n); if (k && !(k in into)) into[k] = clean(String(v)); }
-Object.values(o).forEach(x => jsonPairs(x, into, d + 1));
-}
-function grabJson(doc, into) {
-doc.querySelectorAll('script[type="application/ld+json"]').forEach(sc => { try { jsonPairs(JSON.parse(sc.textContent || 'null'), into); } catch (e) {} });
-doc.querySelectorAll('script:not([src])').forEach(sc => {
-const t = sc.textContent || '';
-if (t.length < 300 || t.length > 5000000) return;
-if (!/specification|technicalSpec|TPV_TVP|"features"|"attributes"|"specs"/i.test(t)) return;
-const blocks = t.match(/\{[\s\S]*\}/g) || [];
-blocks.forEach(b => { try { jsonPairs(JSON.parse(b), into); } catch (e) {} });
-});
-}
-function parseSamsung(doc) {
-const s = {};
-doc.querySelectorAll('.pdd32-product-spec__item').forEach(it => {
-const g = clean(textOf(it.querySelector('.pdd32-product-spec__toggle-cta')));
-it.querySelectorAll('li.pdd32-product-spec__content-item').forEach(li => {
-const t = li.querySelector('.pdd32-product-spec__content-item-title');
-const ds = li.querySelectorAll('.pdd32-product-spec__content-item-desc');
-const v = [...ds].map(d => clean(textOf(d))).filter(Boolean).join('; ');
-const n = t ? clean(textOf(t)) : g;
-if (n && v && !(n in s)) s[n] = v;
-});
-});
-doc.querySelectorAll('li[class*="pdd43-master-compare__feature-item--1"]').forEach(li => {
-const n = clean(textOf(li.querySelector('[class*="feature-title-text"]')));
-const v = clean(textOf(li.querySelector('[class*="feature-value"]')));
-if (n && v && !(n in s)) s[n] = v;
-});
-return s;
-}
-function parseLG(doc) {
-const s = {};
-doc.querySelectorAll('.tech-spacs dl, dl').forEach(dl => {
-const dt = dl.querySelector('dt'), dd = dl.querySelector('dd');
-if (dt && dd) { const n = clean(textOf(dt)), v = clean(textOf(dd)); if (n && v && !(n in s)) s[n] = v; }
-});
-doc.querySelectorAll('table tr').forEach(tr => {
-const c = tr.querySelectorAll('th,td');
-if (c.length >= 2) { const n = clean(textOf(c[0])), v = clean(textOf(c[c.length - 1])); if (n && v && n.length < 90 && !(n in s)) s[n] = v; }
-});
-return s;
-}
-function parseTCL(doc) {
-const s = {};
-doc.querySelectorAll('.feature-item').forEach(it => {
-const n = clean(textOf(it.querySelector('.feature-item-name')));
-const v = clean(textOf(it.querySelector('.feature-item-value')));
-if (n && v && !(n in s)) s[n] = v;
-});
-doc.querySelectorAll('[class*="spec"] [class*="item"], [class*="param"]').forEach(it => {
-const n = it.querySelector('[class*="name"],[class*="title"],dt,th');
-const v = it.querySelector('[class*="value"],[class*="desc"],dd,td');
-if (n && v) { const a = clean(textOf(n)), b = clean(textOf(v)); if (a && b && a !== b && a.length < 90 && !(a in s)) s[a] = b; }
-});
-doc.querySelectorAll('table tr').forEach(tr => {
-const c = tr.querySelectorAll('th,td');
-if (c.length >= 2) { const n = clean(textOf(c[0])), v = clean(textOf(c[c.length - 1])); if (n && v && n.length < 90 && !(n in s)) s[n] = v; }
-});
-return s;
-}
-function parsePhilips(doc) {
-const s = {};
-doc.querySelectorAll('p[data-testid^="specification-section-item"]').forEach(p => {
-const n = clean(textOf(p));
-const box = p.nextElementSibling;
-const v = box ? clean(textOf(box)) : '';
-if (n && v && n !== v && !(n in s)) s[n] = v;
-});
-if (Object.keys(s).length < 8) {
-doc.querySelectorAll('[data-testid^="specification-section-"]').forEach(sec => {
-if (/-header$/.test(sec.getAttribute('data-testid') || '')) return;
-const ps = [...sec.querySelectorAll('p')].map(p => clean(textOf(p))).filter(Boolean);
-for (let i = 0; i < ps.length - 1; i++) {
-const n = ps[i], v = ps[i + 1];
-if (n && v && n !== v && n.length < 90 && !(n in s)) { s[n] = v; i++; }
-}
-});
-}
-doc.querySelectorAll('dt').forEach(dt => {
-const dd = dt.nextElementSibling;
-if (dd && dd.tagName === 'DD') { const n = clean(textOf(dt)), v = clean(textOf(dd)); if (n && v && !(n in s)) s[n] = v; }
-});
-return s;
-}
-const OFF_NAMES = ['размер экрана','диагональ экрана','диагональ экрана (дюймы)','диагональ экрана (в метрической системе)','разрешение','разрешение экрана','разрешение панели','частота обновления экрана','частота обновления','собственная частота обновления','переменная частота обновления','технология dlg','антибликовое покрытие','тип продукта','тип экрана','отображать','цветовой диапазон','управление подсветкой изображения','микро затемнение','микрозатемнение','процессор изображения','система обработки изображений','масштабирование изображения','hdr (расширенный динамический диапазон)','тип hdr','hdr 10+','hdr ремастеринг','ии hdr-ремастеринг','контрастность','угол обзора','усилитель контрастности','улучшение плавности передачи движения','улучшение динамического изображения','умная калибровка','авто калибровка','ии улучшение изображения','улучшение изображения','усилитель цвета','режим режиссер','filmmaker mode™','режим eyecomfort','динамическое отображение тонов','жанр контента (ии)','ai picture pro','qft (быстрая транспортировка кадров)','dolby atmos','звук, следующий за объектом','samsung q-symphony','вых. мощность звука (ср.кв.значение)','выходная мощность','выходная мощность (среднеквадратичная)','тип динамика','система динамиков','аудио','конфигурация динамиков','технология усиления голоса','алгоритм обработки голоса (clear voice pro)','функция адаптивная громкость','режим 360 аудио','управление звуком с ии','кодек','аудио кодек','направленность динамиков','одновременный аудио-выход','операционная система','операционная система (ос)','ос','веб-браузер','поддержка функции multi view','функция «мультивью» (multi view, два вида контента на экране)','поддержка apple airplay','работает с apple airplay','общий доступ к хранилищу','генеративные обои','karaoke микрофон','google cast','режим футбол','приложения для smarttv*','размер памяти (флэш-память)*','интерактивное телевидение','голосовой помощник*','панель управления игрой','поддержка tts','автовключение игрового режима (allm)','allm (режим низкой задержки)','улучшение изображения в играх','улучшение видимости темных сцен','игры с поддержкой переменной частоты обновления (vrr)','vrr (переменная смена кадров)','окружающий звук','ультраширокий обзор в игровом режиме','игровая панель','режим отображения карты мира для minecraft','технология freesync amd','freesync совместимость (amd)','g-sync совместимость (nvidia)','g-sync','оптимизация визуальных эффектов в hdr-играх','автоматический выбор ии настроек для игр','оптимизатор игр с ии','режим hgig','время отклика','цифровое телевещание','цифровое телевидение','аналоговый тюнер','аналоговый тв-прием','разъем для карточки ci','передача данных (data broadcasting)','поддержка приложения tv key','телетекст','телетекст (ttxt)','поддержка hevc','индикация уровня сигнала','электронный телегид','поддержка функции записи программ (pvr)','управление ip адресом','выбор языка','hdmi','hdmi-вход','количество hdmi-подключений','usb','usb-вход','количество usb-накопителей','порт ethernet (lan)','ethernet-вход','цифровой аудиовыход (оптический)','передача цифрового звука (spdif)','антенный вход (наземное/кабельное тв)','вход для антены/кабеля (rf)','сервисный разъем ( rs-232c )','ci слот','ci-слот','wi-fi','беспроводное соединение','поддержка bluetooth','bluetooth','anynet плюс (hdmi-cec)','simplink (hdmi cec)','easylink (hdmi-cec)','hdmi с каналом возврата звука','обратный звуковой канал (hdmi)','hdmi arc','функции hdmi 2.1','функции hdmi','внешний модуль для подключений','устройство беспроводной передачи данных (zero connect box)','дизайн','тип рамки','цвет передней панели','цвета телевидения','тип подставки','дизайн стенда','цвет подставки','режим «картина»','магазин искусства','датчик движения (в режиме «картина»)','блок питания','сетевое питание','питание','энергопотребление (макс.)','класс энергоэффективности','энергетический класс для sdr','энергопотребление (в режиме ожидания)','потребление в режиме ожидания (вт)','потребление энергии в режиме ожидания','потребляемая мощность (типичное значение)','годовое энергопотребление (eu стандарт)','автовыключение питания','функция автоэкономии энергопотребления','функции энергосбережения','датчик освещенности','размеры в упаковке (шxвxг)','размер в упаковке (шxвxг)','упаковочная коробка (ш x в x г)','размеры с подставкой (шxвxг)','размер с подставкой (шxвxг)','телевизор с подставкой (ш x в x г)','размер без подставки (шxвxг)','телевизор без подставки (ш x в x г)','подставка (основная) (шxг)','спецификации vesa','крепление стандарта vesa (шxв)','совместимость с настенным креплением','вес в упаковке','вес, включая упаковку.','вес с подставкой','вес телевизора с подставкой','вес без подставки','вес телевизора без подставки','поддержка крепления без зазора','поддержка опциональных подставок (y20 studio)','поддержка дополнительных рамок (the frame)','инструкция пользователя','совместимость с тонким настенным кронштейном full motion slim (y22)','сетевой кабель','поддержка slimfit cam','модуль zigbee / thread','функции ambilight','версия с подсветкой ambilight','форматы воспроизведения видео','форматы воспроизведения музыки','поддержка форматов субтитров','форматы воспроизведения изображений','улучшение звука','характеристики наушников','звуковой движок','hdmi макс. значение input rate','разрешение - частота обновления'];
-const OFF_SET = new Set(OFF_NAMES.map(norm));
-function parseReader(text) {
-const s = {};
-const raw = String(text || '').replace(/\r/g, '');
-raw.split('\n').forEach(line => {
-if (!/\|/.test(line)) return;
-const c = line.split('|').map(x => clean(x.replace(/\*\*/g, ''))).filter(Boolean);
-if (c.length >= 2 && c[0].length < 90 && !/^[-: ]+$/.test(c[0]) && !(c[0] in s)) s[c[0]] = c.slice(1).join('; ');
-});
-const lines = raw.split('\n').map(l => clean(l.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[#>*\-\s]+/, '').replace(/\*\*/g, ''))).filter(Boolean);
-for (let i = 0; i < lines.length; i++) {
-const n = norm(lines[i]);
-if (!OFF_SET.has(n) || lines[i].length > 90) continue;
-for (let j = i + 1; j < Math.min(i + 4, lines.length); j++) {
-const cand = lines[j];
-if (OFF_SET.has(norm(cand))) break;
-if (/^(image|img|!\[|http)/i.test(cand) || cand.length > 400) continue;
-if (!(lines[i] in s)) s[lines[i]] = cand;
-break;
-}
-}
-return s;
-}
-async function extractSpecs(brand, page, url) {
-const cfg = BRAND_CFG[brand];
-let specs = {};
-const isHtml = /<html|<!doctype|<div|<p[\s>]/i.test(page.html.slice(0, 5000));
-if (isHtml) {
-const doc = new DOMParser().parseFromString(page.html, 'text/html');
-specs = cfg.parse(doc);
-grabJson(doc, specs);
-if (brand === 'tcl' && Object.keys(specs).length < 8) {
-const api = doc.querySelector('#product-spec-component[data-api]');
-const p = api && api.getAttribute('data-api');
-if (p) { const r = await gmFetch('https://www.tcl.com' + p, 20000); if (r.status === 200 && r.text) { try { jsonPairs(JSON.parse(r.text), specs); log('✓ TCL data-api'); } catch (e) {} } }
-}
-if (Object.keys(specs).length < cfg.minSpecs) {
-const rd = parseReader(page.html.replace(/<[^>]+>/g, '\n'));
-Object.keys(rd).forEach(k => { if (!(k in specs)) specs[k] = rd[k]; });
-}
-} else specs = parseReader(page.html);
-if (Object.keys(specs).length < cfg.minSpecs && useReader && page.via !== 'reader') {
-log('мало полей (' + Object.keys(specs).length + ') → reader+wait');
-const hdr = { 'X-Return-Format': 'html', 'X-Timeout': '28' };
-if (cfg.waitSel) hdr['X-Wait-For-Selector'] = cfg.waitSel;
-const rr = await gmFetch(READER(url), 60000, hdr);
-if (rr.status === 200 && rr.text) {
-let add = {};
-if (/<html|<div|<p[\s>]/i.test(rr.text.slice(0, 4000))) { const d2 = new DOMParser().parseFromString(rr.text, 'text/html'); add = cfg.parse(d2); grabJson(d2, add); }
-const rd = parseReader(rr.text.replace(/<[^>]+>/g, '\n'));
-Object.keys(rd).forEach(k => { if (!(k in add)) add[k] = rd[k]; });
-Object.keys(add).forEach(k => { if (!(k in specs)) specs[k] = add[k]; });
-log('reader дал +' + Object.keys(add).length);
-}
-}
-if (brand === 'philips' && Object.keys(specs).length < cfg.minSpecs) {
-const alt = url.replace(/\/?$/, '') + '/specifications';
-log('Philips: пробую /specifications');
-const p2 = await getPage(alt, true, cfg.waitSel);
-if (p2.html) {
-const d3 = new DOMParser().parseFromString(p2.html, 'text/html');
-const a3 = parsePhilips(d3); grabJson(d3, a3);
-Object.keys(a3).forEach(k => { if (!(k in specs)) specs[k] = a3[k]; });
-}
-}
-return specs;
-}
+    let lastResult = null;
+    let currentFilter = 'all';
+    let activeJob = null;
 
-/* ==================== ПОИСК КАРТОЧКИ ==================== */
-function philipsBaseModel(model) {
-return String(model || '').trim().replace(/\/(?:12|10|11|13|16)$/i, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
-}
-function philipsProductUrl(url, model) {
-try {
-const u = new URL(url);
-const host = u.hostname.toLowerCase().replace(/^www\./, '');
-if (!['philips.co.uk','philips.com'].includes(host)) return false;
-const path = decodeURIComponent(u.pathname || '').toLowerCase();
-return /^\/c-p\//.test(path) && path.replace(/[^a-z0-9]/g, '').includes(philipsBaseModel(model));
-} catch (e) { return false; }
-}
-function philipsHtmlIdentifiesModel(html, model) {
-const base = philipsBaseModel(model);
-if (!base) return false;
-const t = String(html || '');
-const parts = [];
-const title = t.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
-if (title) parts.push(title[1]);
-const h1 = t.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
-if (h1) parts.push(h1[1]);
-const og = t.match(/<meta\b[^>]*property=["']og:title["'][^>]*content=["']([^"']+)/i);
-if (og) parts.push(og[1]);
-return parts.join(' ').toLowerCase().replace(/&amp;/g, '&').replace(/[^a-z0-9]/g, '').includes(base);
-}
-function philipsCanonical(html) {
-const t = String(html || '');
-const m = t.match(/<link\b[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)/i) ||
-t.match(/<meta\b[^>]*property=["']og:url["'][^>]*content=["']([^"']+)/i) ||
-t.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']canonical["']/i);
-if (!m) return '';
-return m[1].replace(/&amp;/g, '&').replace(/\\u0026/g, '&');
-}
-function philipsProductLinks(html, model) {
-const base = philipsBaseModel(model);
-if (!base) return [];
-const text = decodeUrls(String(html || '')).replace(/&amp;/g, '&');
-const found = [];
-const re = /https?:\/\/(?:www\.)?philips\.(?:co\.uk|com)\/[^\s"'<>)]*|(?:https?:)?\/\/(?:www\.)?philips\.(?:co\.uk|com)\/[^\s"'<>)]*|\/c-p\/[A-Za-z0-9_./%-]+/gi;
-let m;
-while ((m = re.exec(text))) {
-let u = m[0].replace(/[),;]+$/g, '');
-if (u.startsWith('//')) u = 'https:' + u;
-if (u.startsWith('/')) u = 'https://www.philips.co.uk' + u;
-try { u = new URL(u).href; } catch (e) { continue; }
-if (philipsProductUrl(u, model) && !found.includes(u)) found.push(u);
-}
-return found;
-}
-async function verifyPhilipsCandidate(candidate, model, step) {
-if (!philipsProductUrl(candidate, model)) return null;
-const p = await getPage(candidate, true, BRAND_CFG.philips.waitSel);
-if (!p.html) return null;
-const canonical = philipsCanonical(p.html);
-const finalUrl = p.url && !/^https?:\/\/r\.jina\.ai/i.test(p.url) ? p.url : '';
-const target = canonical || (finalUrl && philipsProductUrl(finalUrl, model) ? finalUrl : '');
-const hay = (decodeUrls(p.html) + ' ' + candidate + ' ' + target).toLowerCase().replace(/[^a-z0-9]/g, '');
-if (!hay.includes(philipsBaseModel(model))) return null;
-if (target && philipsProductUrl(target, model)) return target;
-if (finalUrl && !philipsProductUrl(finalUrl, model)) {
-if (step) step('Philips перенаправил карточку в каталог — проверяю исходную товарную ссылку через Reader');
-const rr = await gmFetch(READER(candidate), 55000, { 'X-Return-Format': 'html', 'X-Timeout': '28', 'X-Wait-For-Selector': BRAND_CFG.philips.waitSel });
-if (rr.status === 200 && rr.text) {
-const canon2 = philipsCanonical(rr.text);
-if (canon2 && philipsProductUrl(canon2, model)) return canon2;
-const body = decodeUrls(rr.text).toLowerCase().replace(/[^a-z0-9]/g, '');
-if (philipsHtmlIdentifiesModel(rr.text, model) && /\/c-p\//i.test(rr.text)) return candidate;
-}
-return null;
-}
-if (!finalUrl && /\/c-p\//i.test(p.html)) return candidate;
-return null;
-}
-async function findCard(brand, model, onStep) {
-if (!brand || !BRAND_CFG[brand] || !model || clean(model).length < 5) { log('Поиск отменён: бренд или модель не определены'); return null; }
-const cfg = BRAND_CFG[brand];
-const ck = 'url:' + brand + ':' + model;
-const hit = cGet(ck);
-if (hit && (brand !== 'philips' || philipsProductUrl(hit, model))) return hit;
-const step = m => { log(m); if (onStep) onStep(m); };
-if (brand === 'philips') {
-const base = philipsBaseModel(model);
-const candidates = [];
-if (base === '55oled910') candidates.push('https://www.philips.co.uk/c-p/55OLED910_12/oled-4k-ambilight-tv');
-for (const mv of modelVariants(brand, model)) {
-const u = mv.replace('/', '_');
-candidates.push(
-'https://www.philips.co.uk/c-p/' + u + '/',
-'https://www.philips.co.uk/c-p/' + u.toLowerCase() + '/',
-'https://www.philips.co.uk/c-p/' + u + '_12/',
-'https://www.philips.co.uk/c-p/' + u + '_12',
-'https://www.philips.com/c-p/' + u + '/',
-'https://www.philips.com/c-p/' + u + '_12/'
-);
-}
-for (const u of [...new Set(candidates)]) {
-step('Philips: проверяю точную карточку ' + u.replace(/^https?:\/\//, '').slice(0, 76));
-const found = await verifyPhilipsCandidate(u, model, step);
-if (found) { cSet(ck, found); return found; }
-}
-const queries = [...new Set([model, base, base + ' TV', base + ' Philips'])];
-for (const q of queries) {
-for (const u of [
-'https://www.philips.co.uk/c-w/search?q=' + encodeURIComponent(q),
-'https://www.philips.co.uk/search?q=' + encodeURIComponent(q),
-'https://html.duckduckgo.com/html/?q=' + encodeURIComponent('site:philips.co.uk/c-p/ ' + q),
-'https://www.bing.com/search?q=' + encodeURIComponent('site:philips.co.uk/c-p/ ' + q)
-]) {
-step('Philips: ищу точную карточку по запросу ' + q);
-let page = await getPage(u, true, null);
-if (!page.html) continue;
-const links = philipsProductLinks(page.html, model);
-for (const link of links) {
-const found = await verifyPhilipsCandidate(link, model, step);
-if (found) { cSet(ck, found); return found; }
-}
-if (useReader) {
-const rr = await gmFetch(READER(u), 45000, { 'X-Return-Format': 'html' });
-if (rr.status === 200 && rr.text) {
-for (const link of philipsProductLinks(rr.text, model)) {
-const found = await verifyPhilipsCandidate(link, model, step);
-if (found) { cSet(ck, found); return found; }
-}
-}
-}
-}
-}
-step('Philips: точная карточка не подтверждена; каталог не выдаю за модель');
-return null;
-}
-for (const mv of modelVariants(brand, model)) {
-const core = mv.toLowerCase().replace(/[^a-z0-9]/g, '');
-for (const u of (cfg.guess ? cfg.guess(mv) : [])) {
-step('URL: ' + u.replace(/^https?:\/\//, '').slice(0, 74));
-const r = await getPage(u, false, cfg.waitSel);
-const htmlCore = r.html ? decodeUrls(r.html).toLowerCase().replace(/[^a-z0-9]/g, '') : '';
-if (r.html && core.length >= 6 && htmlCore.includes(core)) { cSet(ck, r.url || u); return r.url || u; }
-}
-}
-for (const mv of modelVariants(brand, model)) {
-for (const u of cfg.search(mv)) {
-step('Поиск: ' + u.replace(/^https?:\/\//, '').slice(0, 74));
-const r = await getPage(u, true, null);
-if (r.html) { const l = linksWith(cfg.host, mv.toLowerCase().replace('/', '_'), r.html).concat(linksWith(cfg.host, mv.toLowerCase(), r.html)); if (l.length) { cSet(ck, l[0]); return l[0]; } }
-}
-}
-for (const p of cfg.cats) {
-const u = cfg.origin + p;
-step('Категория: ' + p);
-const r = await getPage(u, true, null);
-if (r.html) { for (const mv of modelVariants(brand, model)) { const l = linksWith(cfg.host, mv.toLowerCase(), r.html); if (l.length) { cSet(ck, l[0]); return l[0]; } } }
-}
-const qs = ['site:' + cfg.host + ' ' + model, cfg.title + ' ' + model + ' характеристики', cfg.title + ' ' + model];
-for (const q of qs) {
-for (const u of ['https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q), 'https://lite.duckduckgo.com/lite/?q=' + encodeURIComponent(q), 'https://www.bing.com/search?q=' + encodeURIComponent(q)]) {
-step('Индекс: ' + q.slice(0, 40));
-let r = await gmFetch(u, 14000);
-if (!(r.status === 200 && r.text)) { for (const R of RELAYS) { r = await gmFetch(R(u), 26000); if (r.status === 200 && r.text) break; } }
-if (r.text) { for (const mv of modelVariants(brand, model)) { const l = linksWith(cfg.host, mv.toLowerCase(), r.text); if (l.length) { cSet(ck, l[0]); return l[0]; } } }
-if (useReader) {
-const rr = await gmFetch(READER(u), 45000, { 'X-Return-Format': 'markdown' });
-if (rr.status === 200 && rr.text) { for (const mv of modelVariants(brand, model)) { const l = linksWith(cfg.host, mv.toLowerCase(), rr.text); if (l.length) { cSet(ck, l[0]); return l[0]; } } }
-}
-}
-}
-return null;
-}
-async function loadOfficial(brand, model, manualUrl, onStep) {
-if (!brand || !BRAND_CFG[brand]) return { ok: false, why: 'не удалось надёжно определить бренд' };
-if (!manualUrl && (!model || clean(model).length < 5)) return { ok: false, why: 'модель не определена — поиск остановлен, чтобы не выбрать чужой телевизор' };
-const ck = 'off:' + brand + ':' + (manualUrl || model);
-const hit = cGet(ck); if (hit && (brand !== 'philips' || philipsProductUrl(hit.url, model))) return hit;
-let url = manualUrl;
-if (!url) url = await findCard(brand, model, onStep);
-if (!url) return { ok: false, why: 'карточка не найдена — вставьте ссылку вручную' };
-if (onStep) onStep('Читаю характеристики…');
-let page = await getPage(url, true, BRAND_CFG[brand].waitSel);
-if (!page.html) return { ok: false, why: 'страница не загрузилась', url };
-if (brand === 'philips') {
-const canonical = philipsCanonical(page.html);
-const finalUrl = page.url || url;
-if ((canonical && !philipsProductUrl(canonical, model)) || (!canonical && finalUrl && !/^https?:\/\/(?:www\.)?philips\.(?:co\.uk|com)\/c-p\//i.test(finalUrl))) {
-if (onStep) onStep('Philips перенаправил запрос на каталог; пробую получить исходную карточку отдельно…');
-const rr = await gmFetch(READER(url), 55000, { 'X-Return-Format': 'html', 'X-Timeout': '28', 'X-Wait-For-Selector': BRAND_CFG.philips.waitSel });
-if (rr.status === 200 && rr.text) {
-const canon2 = philipsCanonical(rr.text);
-if ((canon2 && philipsProductUrl(canon2, model)) || (!canon2 && philipsHtmlIdentifiesModel(rr.text, model) && /\/c-p\//i.test(rr.text))) {
-page = { html: rr.text, url: canon2 || url, via: 'reader' };
-}
-}
-if (!page.html || ((philipsCanonical(page.html) && !philipsProductUrl(philipsCanonical(page.html), model)) || (!philipsCanonical(page.html) && !philipsProductUrl(page.url, model)))) {
-return { ok: false, why: 'Philips перенаправляет на каталог вместо карточки; модель не объявляется отсутствующей, но характеристики с официальной страницы получить не удалось', url };
-}
-}
-}
-const allowedHosts = [BRAND_CFG[brand].host.replace(/^www\\./, '')];
-if (brand === 'philips') allowedHosts.push('philips.com');
-try { const actualHost = new URL(page.url || url).hostname.replace(/^www\\./, ''); if (!allowedHosts.some(h => actualHost === h || actualHost.endsWith('.' + h))) return { ok: false, why: 'ссылка ведёт не на официальный сайт выбранного бренда', url }; } catch (e) { return { ok: false, why: 'некорректная ссылка на официальную карточку', url }; }
-const specs = await extractSpecs(brand, page, url);
-if (model) { const modelCore = model.toLowerCase().replace(/[^a-z0-9]/g, ''); const pageHay = (decodeUrls(page.html) + ' ' + (page.url || url)).toLowerCase().replace(/[^a-z0-9]/g, ''); if (modelCore.length >= 6 && !pageHay.includes(modelCore)) return { ok: false, why: 'модель на официальной странице не совпадает с моделью товара', url }; }
-if (Object.keys(specs).length < 4) return { ok: false, why: 'характеристики не распознаны (' + Object.keys(specs).length + ')', url };
-const data = { ok: true, url: page.url || url, brand, specs };
-cSet(ck, data);
-return data;
-}
+    const LOG = [];
+    const ORIGINAL = new Map();
 
-/* ==================== СОПОСТАВЛЕНИЕ (v3.2.0: расширено) ==================== */
-const RULES = [
-[/диагональ|размер экрана/, [/размер экрана/, /диагональ/, /diagonal/i]],
-[/разрешение экрана/, [/^разрешение$/, /^разрешение экрана/, /разрешение панели/, /display resolution/i, /panel resolution/i]],
-[/встроенная частота обновления/, [/частота обновления экрана/, /^частота обновления/, /собственная частота обновления/]],
-[/переменная частота обновления/, [/переменная частота обновления/, /vrr/i, /variable refresh/i]],
-[/технология dlg/, [/технология dlg/i]],
-[/тип экрана|тип матрицы|тип панели/, [/тип продукт/, /^тип экрана$/, /^отображать$/, /используемая панельная технология/, /panel technology/i]],
-[/цветовой диапазон|цветовая гамма|100% двойной цветовой охват/, [/цветовой диапазон/, /усилитель цвета/, /color gamut/i, /цветовой охват/]],
-[/тип подсветки/, [/тип подсветки/, /backlight/i]],
-[/управление подсветкой|микрозатемнение/, [/управление подсветкой/, /микро ?затемнение/, /dimming/i]],
-[/антибликов|безбликов|матовый/, [/антибликовое покрытие/, /glare/i]],
-[/процессор/, [/процессор изображения/, /система обработки изображений/, /^процессор/]],
-[/масштабирование изображения/, [/масштабирование изображения/, /upscal/i]],
-[/поддержка hdr|^hdr$/, [/hdr \(расширенный/, /^тип hdr$/, /^hdr$/]],
-[/dolby vision/, [/dolby vision/i]],
-[/яркость/, [/яркость/, /brightness/i]],
-[/контрастность|micro контрастность/, [/^контрастность/, /contrast/i]],
-[/угол обзора/, [/угол обзора/]],
-[/улучшение изображения/, [/ии улучшение изображения/, /^улучшение изображения/]],
-[/улучшение динамического изображения|идеальное естественное движение/, [/улучшение плавности передачи движения/, /улучшение динамического изображения/, /motion/i]],
-[/режиссерский режим|режим режиссер/, [/режим режиссер/, /filmmaker/i]],
-[/умная калибровка|авто калибровка/, [/умная калибровка/, /авто калибровка/]],
-[/eyecomfort/, [/eyecomfort/i]],
-[/динамическое отображение тонов/, [/динамическое отображение тонов/, /tone mapping/i]],
-[/жанр контента/, [/жанр контента/i]],
-[/ai picture pro/, [/ai picture pro/i]],
-[/qft/, [/qft/i]],
-[/qms|quick media switching|hdmi quick switch/, [/qms/i, /quick media switching/i, /quick switch/i]],
-[/цвет рамки/, [/цвет передней панели/, /цвета телевидения/]],
-[/цвет подставки/, [/цвет подставки/]],
-[/безрамочный/, [/тип рамки/]],
-[/тип подставки|дизайн стенда/, [/тип подставки/, /дизайн стенда/]],
-[/операционная система|^ос$/, [/операционная система/, /^ос$/]],
-[/веб-браузер/, [/веб-браузер/]],
-[/голосовой помощник/, [/голосовой помощник/]],
-[/управление умным домом|smartthings/, [/smartthings/i, /умный дом/i]],
-[/airplay/, [/airplay/i]],
-[/мультивью|multi view/, [/multi ?view/i, /мультивью/i]],
-[/общий доступ к хранилищу/, [/общий доступ к хранилищу/]],
-[/совместимость с другими устройствами/, [/совместимость с другими устройствами/]],
-[/генеративные обои/, [/генеративные обои/i]],
-[/караоке/, [/karaoke/i]],
-[/google cast/, [/google cast/i]],
-[/режим футбол/, [/режим футбол/i]],
-[/приложения для смарт|магазин приложений/, [/приложения для smart/i]],
-[/объем памяти|размер памяти/, [/размер памяти/i, /объем памяти/i]],
-[/интерактивное телевидение/, [/интерактивное телевидение/]],
-[/поддержка tts/, [/поддержка tts/i]],
-[/игровая панель|панель управления игрой/, [/игровая панель/, /панель управления игрой/]],
-[/allm|автовключение игрового/, [/allm/i, /автовключение игрового/i]],
-[/freesync/, [/freesync/i]],
-[/g-sync/, [/g-sync/i]],
-[/hgig/, [/hgig/i]],
-[/время отклика/, [/время отклика/i]],
-[/оптимизация игры|оптимизатор игр/, [/оптимизатор игр/i, /оптимизации игры/i]],
-[/улучшение изображения в играх/, [/улучшение изображения в играх/]],
-[/темных сцен|тёмных сцен/, [/темных сцен/i]],
-[/окружающий звук/, [/окружающий звук/]],
-[/ультраширокий обзор/, [/ультраширокий обзор/]],
-[/minecraft/, [/minecraft/i]],
-[/hdr-играх/, [/hdr-играх/i]],
-[/автоматический выбор ии настроек/, [/автоматический выбор ии/i]],
-[/цифровое телевидение|диджитал/, [/цифровое телевещание/, /цифровое телевидение/]],
-[/аналоговый тюнер|аналоговый тв/, [/аналоговый тюнер/, /аналоговый тв-прием/i]],
-[/разъем для карточки ci|разъём для карточки ci/, [/разъем для карточки ci/i]],
-[/передача данных.*broadcast/, [/data broadcast/i]],
-[/tv key/, [/tv key/i]],
-[/телетекст/, [/телетекст/i]],
-[/поддержка hevc/, [/hevc/i]],
-[/индикация уровня сигнала/, [/индикация уровня сигнала/]],
-[/электронный телегид|epg/, [/электронный телегид/]],
-[/записи программ|pvr|timeshift/, [/pvr/i]],
-[/управление ip/, [/управление ip/i]],
-[/выбор языка/, [/выбор языка/i]],
-[/количество разъемов hdmi|количество разъёмов hdmi/, [/^hdmi$/, /hdmi-вход/, /количество hdmi/i]],
-[/количество usb/, [/^usb$/, /usb-вход/, /количество usb/i]],
-[/характеристики hdmi|функции hdmi|hdmi макс.*input rate/, [/hdmi макс/i, /функции hdmi/, /разрешение - частота обновления/i]],
-[/hdmi с каналом возврата|обратный звуковой канал|return ch|hdmi arc/, [/hdmi с каналом возврата/i, /обратный звуковой канал/i, /hdmi arc/i, /функции hdmi 2\.1/i]],
-[/hdcp/, [/hdcp/i]],
-[/anynet|simplink|easylink|hdmi.?cec/, [/anynet/i, /simplink/i, /easylink/i]],
-[/порт ethernet|ethernet/, [/порт ethernet/i, /ethernet-вход/i]],
-[/цифровой аудиовыход|spdif|оптический/, [/цифровой аудиовыход/i, /передача цифрового звука/i]],
-[/антенный вход|вход rf/, [/антенный вход/i, /вход для антены/i]],
-[/сервисный разъем|rs-?232/, [/rs-232/i]],
-[/ci-слот|ci слот/, [/^ci слот$/, /^ci-слот$/]],
-[/^wi-?fi$|вай-фай|беспроводная передача данных/, [/^wi-?fi$/, /беспроводное соединение/i]],
-[/bluetooth/, [/поддержка bluetooth/, /^bluetooth$/]],
-[/внешний модуль|one connect|zero connect/, [/внешний модуль/i, /zero connect/i]],
-[/конфигурация аудиосистемы|тип динамика|система динамиков|^динамики$|^аудио$/, [/тип динамика/, /система динамиков/, /^аудио$/, /конфигурация динамиков/i]],
-[/мощность аудиосистемы|мощность звука|выходная мощность/, [/вых\. мощность звука/, /^выходная мощность/]],
-[/направленность динамиков/, [/направленность динамиков/]],
-[/вуфер|низкочастотный динамик/, [/низкочастотный динамик/i, /вуфер/i]],
-[/center spk|главный динамик/, [/главный динамик/i, /center spk/i]],
-[/кодек/, [/аудио кодек/, /^кодек$/]],
-[/одновременный аудио-выход/, [/одновременный аудио-выход/]],
-[/multiroom|синхронизация звука/, [/multiroom/i, /синхронизация звука/i]],
-[/dolby atmos|^dolby$/, [/dolby atmos/i]],
-[/звук.*следующий за объектом|\bots\b/, [/звук, следующий за объектом/i]],
-[/q-symphony/, [/q-symphony/i]],
-[/адаптивная громкость/, [/адаптивная громкость/i]],
-[/усиления голоса|обработки голоса|active voice|ava|clear voice/, [/технология усиления голоса/i, /алгоритм обработки голоса/i]],
-[/360 аудио/, [/360 аудио/i]],
-[/управление звуком с ии|адаптивное управление звуком|эквалайзер|режим аудио ии|звуковой движок/, [/управление звуком с ии/i, /звуковой движок/i]],
-[/улучшение звука|мастер звука|ночной режим|четкие диалоги/, [/улучшение звука/i]],
-[/наушники/, [/характеристики наушников/i]],
-[/класс энергоэффективности|класс энергопотребления|энергетический класс|класс энергии/, [/класс энергоэффективности/, /энергетический класс для sdr/, /класс энергии для hdr/i]],
-[/энергопотребление.*ожидания|потребление в режиме ожидания|потребление энергии в режиме ожидания/, [/энергопотребление \(в режиме ожидания\)/, /потребление в режиме ожидания/, /потребление энергии в режиме ожидания/i]],
-[/потребляемая мощность|энергопотребление.*макс/, [/энергопотребление \(макс\)/, /потребляемая мощность \(типичное/, /^питание$/, /сетевое питание/i]],
-[/потребляемая мощность sdr|потребляемая мощность.*hdr/, [/потребляемая мощность sdr/i, /потребляемая мощность в режиме hdr/i]],
-[/выключенном режиме|выключенном состоянии/, [/выключенном режиме/i, /off mode/i]],
-[/режим ожидания в сети/, [/режим ожидания в сети/i]],
-[/годовое энергопотребление/, [/годовое энергопотребление/i]],
-[/датчик освещенности/, [/датчик освещенности/]],
-[/экономичный режим|автоэкономии|функции энергосбережения|^эко$/, [/функция автоэкономии/i, /функции энергосбережения/i]],
-[/автовыключение питания|таймер автоотключения/, [/автовыключение питания/i]],
-[/^режим монитор$|^режим персональный$|домашний кинотеатр|режим «кино»/, [/режим изображения/i, /режим просмотра/i]],
-[/габариты.*упаковк|размеры.*упаковк|упаковочная коробка/, [/размеры в упаковке/, /размер в упаковке/, /упаковочная коробка/i]],
-[/габариты.*с подставкой|размеры.*с подставкой|телевизор с подставкой/, [/размеры с подставкой/, /размер с подставкой/, /телевизор с подставкой/i]],
-[/габариты.*без подставки|размер.*без подставки|телевизор без подставки/, [/размер без подставки/, /телевизор без подставки/i]],
-[/vesa|настенного крепления/, [/спецификации vesa/i, /крепление стандарта vesa/, /совместимость с настенным креплением/i]],
-[/вес без подставки/, [/вес без подставки/, /вес телевизора без подставки/i]],
-[/вес с подставкой/, [/вес с подставкой/, /вес телевизора с подставкой/i]],
-[/вес в упаковке|вес, включая упаковку/, [/вес в упаковке/, /вес, включая упаковку/i]],
-[/комплектация|в комплект входят/, [/в комплект входят аксессуары/i, /комплектация/i]],
-[/крепления без зазора/, [/крепления без зазора/i]],
-[/опциональных подставок/, [/опциональных подставок/i]],
-[/дополнительных рамок/, [/дополнительных рамок/i]],
-[/full motion slim|тонким.*кронштейном/, [/full motion slim/i]],
-[/slimfit cam/, [/slimfit cam/i]],
-[/zigbee|thread/, [/zigbee/i]],
-[/форматы воспроизведения видео/, [/форматы воспроизведения видео/i]],
-[/форматы воспроизведения музыки/, [/форматы воспроизведения музыки/i]],
-[/форматов субтитров/, [/форматов субтитров/i]],
-[/форматы воспроизведения изображений/, [/форматы воспроизведения изображений/i]],
-[/субтитры/, [/поддержка субтитров/i]],
-[/функции ambilight/, [/функции ambilight/i]],
-[/версия ambilight|версия с подсветкой/, [/версия с подсветкой ambilight/i]],
-[/режим «картина»/, [/режим «картина»/i]],
-[/магазин искусства/, [/магазин искусства/i]],
-[/датчик движения/, [/датчик движения/i]],
-[/высокий контраст/, [/высокий контраст/]],
-[/оттенки серого/, [/оттенки серого/i]],
-[/инверсия цветов/, [/инверсия цвет/i]],
-[/голосовой гид|голосовое описание/, [/голосовой гид/i]],
-[/доступ к специальным возможностям/, [/доступ к специальным возможностям/i]],
-[/пульт.*magic remote/, [/magic remote/i, /тип пульта/i]],
-[/connect ?share/, [/connect ?share/i]],
-[/клавиатур|мышь|контроллер/, [/клавиатур/i, /keyboard/i]],
-[/ipv6/, [/ipv6/i]],
-[/устройствами других производителей/, [/других производителей/i]],
-[/smart control/, [/smart control/i]],
-[/hfr|увеличенная частота кадров/, [/hfr/i, /частота кадров/i]],
-[/hdr-ремастеринг|ии hdr-ремастеринг/, [/hdr ремастеринг/i, /ии hdr-ремастеринг/i]],
-[/быстрое переключение между источниками/, [/быстрое переключение между источниками/i]],
-[/режимы изображений/, [/режимы изображений/i]],
-[/miracast|screen ?share|дублирование экрана/, [/screen mirroring/i, /miracast/i, /дублирование/i]],
-[/звук тв в мобильное|вывод тв звука/, [/вывод тв звука/i, /sound mirroring/i]],
-[/блок питания|сетевое питание/, [/блок питания/, /сетевое питание/i]]
-];
-function pickOfficial(ourName, off) {
-const n = norm(ourName), keys = Object.keys(off);
-for (const [ore, offs] of RULES) {
-if (!ore.test(n)) continue;
-for (const re of offs) { const hit = keys.find(k => re.test(norm(k))); if (hit) return { key: hit, val: off[hit] }; }
-}
-const ex = keys.find(k => norm(k) === n); if (ex) return { key: ex, val: off[ex] };
-let best = null, bs = 0; const A = tokens(ourName);
-keys.forEach(k => {
-const kn = norm(k); let s = 0;
-if (kn.includes(n) || n.includes(kn)) s = 60;
-else { const B = tokens(k); s = A.filter(t => B.some(u => u === t || u.startsWith(t) || t.startsWith(u))).length * 12; }
-if (tagMatch(ourName, k)) s += 25;
-if (s > bs) { bs = s; best = k; }
-});
-return best && bs >= 30 ? { key: best, val: off[best] } : null;
-}
-function kindOf(name, val) {
-const n = norm(name);
-if (/разрешение/.test(n) && nums(val).length >= 2) return 'res';
-if (/габарит|размеры|ш\s*[xх]\s*в/.test(n)) return 'dims';
-if (/диагональ|размер экрана/.test(n)) return 'diag';
-if (/вес/.test(n)) return 'num';
-if (/высота|ширина|глубина/.test(n)) return 'len';
-if (/мощность|энергопотребление|потребление/.test(n)) return 'power';
-if (/количество|частота|яркость|угол|объем|объём|шт/.test(n)) return 'num';
-return 'text';
-}
-function valuesMatch(name, oursVal, offVal) {
-const a = clean(oursVal), b = clean(offVal);
-if (!a || !b) return null;
-if (isYes(a) && isYes(b)) return true;
-if (isNo(a) && isNo(b)) return true;
-if ((isYes(a) && isNo(b)) || (isNo(a) && isYes(b))) return false;
-const k = kindOf(name, a);
-if (k === 'res') {
-const A = nums(a).filter(x => x >= 480), B = nums(b).filter(x => x >= 480);
-if (A.length >= 2 && B.length >= 2) return A.every(x => B.some(y => Math.abs(x - y) <= 2));
-}
-if (k === 'dims') {
-const A = nums(a).map(x => x >= 300 ? x / 10 : x), B = nums(b).map(x => x >= 300 ? x / 10 : x);
-if (A.length < 3 || B.length < 3) return null;
-return A.slice(0, 3).every((x, i) => Math.abs(x - B[i]) <= 2);
-}
-if (k === 'diag') {
-const A = nums(a), B = nums(b);
-if (!A.length || !B.length) return null;
-return A.some(x => B.some(y => Math.abs(x - y) <= 1 || Math.abs(x * 2.54 - y) <= 3 || Math.abs(x - y * 2.54) <= 3));
-}
-if (k === 'power') {
-const x = num1(a), y = num1(b);
-if (x == null || y == null) return null;
-if (x < 50 && y >= 100) return Math.abs(x * 1000 - y) <= Math.max(20, y * .05);
-if (y < 50 && x >= 100) return Math.abs(x - y * 1000) <= Math.max(20, x * .05);
-return Math.abs(x - y) <= Math.max(1, Math.max(x, y) * .05);
-}
-if (k === 'num' || k === 'len') {
-const A = nums(a), B = nums(b);
-if (A.length && B.length) return A.some(x => B.some(y => Math.abs(x - y) <= (k === 'len' ? 2 : .5)));
-}
-if (tagMatch(a, b)) return true;
-const na = norm(a), nb = norm(b), tb = norm(trText(b) || b);
-if (na === nb || na === tb) return true;
-if ((na.includes(nb) || nb.includes(na)) && Math.min(na.length, nb.length) >= 4) return true;
-if (itemSimilar(a, b) || itemSimilar(a, trText(b) || b)) return true;
-return false;
-}
-function compareField(name, val, off, entries) {
-const parts = String(val).split(/;\s*|\n/).map(clean).filter(x => x.length > 1);
-if (parts.length > 1) {
-const marks = parts.map(t => {
-const ok = entries.some(e => tagMatch(t, e.text) || itemSimilar(t, e.text) || (norm(t).length > 3 && e.text.includes(norm(t))));
-return { text: t, ok };
-});
-const passed = marks.filter(m => m.ok).length;
-const hitKeys = entries.filter(e => marks.some(m => m.ok && (tagMatch(m.text, e.text) || itemSimilar(m.text, e.text) || e.text.includes(norm(m.text))))).slice(0, 6).map(e => e.key);
-return { name, ours: val, offKey: hitKeys.join(' + '), off: hitKeys.map(k => k + ': ' + off[k]).join('\n'), status: passed === marks.length ? 'ok' : passed ? 'partial' : 'diff', notes: ['пункты сверены по всем полям оф. сайта'], items: marks };
-}
-const hit = pickOfficial(name, off);
-if (!hit) return { name, ours: val, offKey: '', off: '', status: 'only_ours', notes: ['оф. сайт не публикует подходящее поле'], items: null };
-const notes = ['оф. поле: ' + hit.key];
-const r = valuesMatch(name, val, hit.val);
-if (r === null) {
-const offHas = !isNo(hit.val) && clean(hit.val) !== '';
-return { name, ours: val, offKey: hit.key, off: hit.val, status: (!isNo(val)) === offHas ? 'ok' : 'diff', notes: notes.concat(['сравнение по наличию признака']), items: null };
-}
-return { name, ours: val, offKey: hit.key, off: hit.val, status: r ? 'ok' : 'diff', notes, items: null };
-}
-function buildRows(ours, off) {
-const entries = Object.entries(off).map(([key, val]) => ({ key, val, text: norm(key + ' ' + val) }));
-const rows = [];
-Object.keys(ours).forEach(n => {
-if (SKIP.test(n)) return;
-if (/^[A-ZА-ЯЁ0-9 \/&\-]{8,}$/.test(n)) return;
-rows.push(compareField(n, ours[n], off, entries));
-});
-return rows;
-}
+    /* =========================================================
+       02. УТИЛИТЫ
+    ========================================================= */
 
-/* ==================== UI ==================== */
-GM_addStyle(`
-#pt-root{position:fixed;inset:0;z-index:2147483640;pointer-events:none;color:#dff4f6;font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:13px;line-height:1.45}
-:where(#pt-root *){box-sizing:border-box;margin:0;padding:0;font-family:inherit;line-height:inherit}
-#pt-toggle{pointer-events:auto;position:fixed;right:18px;bottom:18px;display:flex;align-items:center;gap:10px;background:linear-gradient(135deg,#0d2530,#0a1e26);border:1px solid #1b4152;color:#dff4f6;padding:11px 18px;border-radius:999px;cursor:pointer;font-size:13px;font-weight:700;box-shadow:0 8px 28px rgba(0,0,0,.5)}
-#pt-toggle .led{width:9px;height:9px;border-radius:50%;background:#4d7482}
-#pt-toggle.ok .led{background:#3ddc84}#pt-toggle.diff .led{background:#ff5d5d}#pt-toggle.miss .led{background:#ffb020}#pt-toggle.wait .led{background:#ffb020;animation:ptp 1s infinite}
-@keyframes ptp{50%{opacity:.3}}
-#pt-panel{pointer-events:auto;position:fixed;right:16px;bottom:70px;width:min(790px,calc(100vw - 24px));max-height:min(88vh,880px);display:none;flex-direction:column;background:linear-gradient(180deg,#0a1e26,#06141a);border:1px solid #1b4152;border-radius:18px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.6)}
-#pt-panel.open{display:flex}
-#pt-head{display:flex;align-items:center;gap:9px;padding:13px 15px;border-bottom:1px solid #1b4152;flex-wrap:wrap;background:linear-gradient(90deg,rgba(0,194,199,.14),transparent 70%)}
-#pt-head .logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#00c2c7,#007a8a);display:flex;align-items:center;justify-content:center;font-weight:900;color:#04222b;font-size:12px}
-#pt-head b{font-size:13px;letter-spacing:.05em;text-transform:uppercase}
-#pt-head .ver{font-size:10px;color:#7fa8b3;border:1px solid #1b4152;padding:3px 8px;border-radius:999px}
-#pt-head .st{margin-left:auto;font-size:11px;font-weight:700;padding:5px 11px;border-radius:999px;border:1px solid #1b4152;color:#7fa8b3}
-#pt-head .st.ok{color:#3ddc84;border-color:#3ddc84}#pt-head .st.diff{color:#ff5d5d;border-color:#ff5d5d}#pt-head .st.miss{color:#ffb020;border-color:#ffb020}
-.pt-hbtn{background:#0d2530;border:1px solid #1b4152;color:#7fa8b3;border-radius:999px;padding:6px 12px;font-size:11px;font-weight:700;cursor:pointer}
-.pt-hbtn.on{color:#04222b;background:#00c2c7;border-color:#00c2c7}
-#pt-close{background:#0d2530;border:1px solid #1b4152;color:#7fa8b3;width:32px;height:32px;border-radius:9px;cursor:pointer;font-size:14px}
-#pt-body{overflow-y:auto;padding:16px;flex:1}
-#pt-body::-webkit-scrollbar,.pt-scroll::-webkit-scrollbar{width:10px}
-#pt-body::-webkit-scrollbar-track,.pt-scroll::-webkit-scrollbar-track{background:#06141a}
-#pt-body::-webkit-scrollbar-thumb,.pt-scroll::-webkit-scrollbar-thumb{background:linear-gradient(#00c2c7,#007a8a);border-radius:99px;border:2px solid #06141a}
-.pt-meta{font-size:11.5px;color:#7fa8b3;margin-bottom:10px}.pt-meta b{color:#dff4f6}
-.pt-meta a{color:#38e1ff;text-decoration:none}
-.pt-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
-.pt-chip{display:inline-flex;gap:6px;font-size:11px;font-weight:700;padding:7px 13px;border-radius:999px;background:#0d2530;border:1px solid #1b4152;color:#9fc3cd}
-.pt-chip.diff{background:rgba(255,93,93,.14);border-color:rgba(255,93,93,.55);color:#ff9d9d}
-.pt-chip.ok{background:rgba(61,220,132,.12);border-color:rgba(61,220,132,.5);color:#8ce8b4}
-.pt-chip.partial{background:rgba(255,176,32,.12);border-color:rgba(255,176,32,.5);color:#ffd58a}
-.pt-src{border:1px solid #1b4152;border-radius:14px;overflow:hidden;margin-bottom:14px;background:rgba(6,20,26,.5)}
-.pt-src-head{background:linear-gradient(90deg,#11303c,#0d2530);padding:12px 15px;font-size:12px;font-weight:700;display:flex;justify-content:space-between;gap:10px;align-items:center;border-bottom:1px solid #1b4152;cursor:pointer}
-.pt-src-head a{color:#38e1ff;font-size:10.5px;text-decoration:none;padding:4px 9px;border:1px solid rgba(56,225,255,.3);border-radius:999px}
-.pt-table{width:100%;border-collapse:collapse;font-size:11.5px}
-.pt-table th{background:#0d2530;color:#7fa8b3;text-align:left;padding:9px 12px;font-size:10px;text-transform:uppercase}
-.pt-table td{padding:10px 12px;border-top:1px solid #11303c;vertical-align:top;word-break:break-word}
-.pt-table tr.diff td{background:rgba(255,93,93,.07)}.pt-table tr.partial td{background:rgba(255,176,32,.06)}
-.pt-table td.f{color:#fff;font-weight:600;width:26%}
-.pt-off-tr{display:block;white-space:pre-line}.pt-off-orig{display:block;color:#5f8794;font-size:10px;margin-top:4px;font-style:italic}
-.pt-show{background:#0d2530;border:1px solid #1b4152;border-radius:9px;padding:6px 10px;cursor:pointer;font-size:12px}
-.pt-show.diff{color:#ff5d5d;border-color:rgba(255,93,93,.5)}.pt-show.partial{color:#ffb020;border-color:rgba(255,176,32,.5)}.pt-show.ok{color:#3ddc84;border-color:rgba(61,220,132,.5)}
-.pt-empty{padding:20px 16px;text-align:center;color:#8ce8b4;font-size:12px}
-.pt-warn{background:rgba(255,176,32,.1);border:1px solid rgba(255,176,32,.4);border-radius:10px;padding:12px 14px;font-size:11.5px;color:#ffd58a;margin-bottom:12px}
-.pt-log{font-family:ui-monospace,Consolas,monospace;font-size:10px;color:#5f8794;white-space:pre-line;padding:10px 14px;max-height:220px;overflow:auto}
-.pt-btn{display:inline-flex;gap:7px;background:linear-gradient(135deg,#00c2c7,#0090a0);color:#04222b;border:0;border-radius:10px;padding:10px 17px;font-size:12px;font-weight:800;cursor:pointer}
-.pt-btn.ghost{background:#0d2530;color:#dff4f6;border:1px solid #1b4152}
-.pt-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:10px}
-.pt-urlrow{display:flex;gap:8px;margin-bottom:12px}
-.pt-urlrow input{flex:1;background:#06141a;border:1px solid #1b4152;color:#dff4f6;border-radius:9px;padding:8px 10px;font-size:11.5px}
-.pt-pop{position:fixed;z-index:2147483647;width:min(470px,calc(100vw - 24px));background:#0d2530;border:1px solid #1b4152;border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.55);padding:16px;font-size:12px;max-height:84vh;overflow-y:auto;color:#9fc3cd}
-.pt-pop b{color:#dff4f6}
-.pt-pop .lbl{color:#7fa8b3;font-size:10px;text-transform:uppercase;margin-top:11px;font-weight:700}
-.pt-pop .val{margin-top:5px;padding:9px 11px;background:#06141a;border-radius:8px;border-left:3px solid #4d7482;word-break:break-word;white-space:pre-line;color:#dff4f6}
-.pt-pop .val.off{border-left-color:#00c2c7}.pt-pop .val.tr{border-left-color:#38e1ff}
-.pt-pop .verdict{margin-top:13px;padding:11px 12px;border-radius:10px;font-size:11.5px}
-.pt-pop .verdict.ok{background:rgba(61,220,132,.12);color:#8ce8b4}.pt-pop .verdict.diff{background:rgba(255,93,93,.12);color:#ff9d9d}
-.pt-pop .verdict.partial{background:rgba(255,176,32,.12);color:#ffd58a}.pt-pop .verdict.only_ours{background:rgba(127,168,179,.1);color:#9fc3cd}
-.pt-pop .note{color:#7fa8b3;font-size:10.5px;margin-top:6px}
-.pt-pop .act{display:flex;gap:7px;margin-top:14px;flex-wrap:wrap}
-.pt-pop button{font-size:11px;padding:7px 12px;border-radius:8px;border:1px solid #1b4152;background:#00c2c7;color:#04222b;cursor:pointer;font-weight:700}
-.pt-pop button.sec{background:#06141a;color:#dff4f6}
-.pt-li{margin:3px 0;padding:5px 8px;border-radius:5px;font-size:11.5px;font-weight:600}
-.pt-li-ok{background:rgba(61,220,132,.18);color:#b6f2d2;border-left:3px solid #3ddc84}
-.pt-li-diff{background:rgba(255,93,93,.18);color:#ffc4c4;border-left:3px solid #ff5d5d}
-.pt-inline{display:inline-flex;align-items:center;gap:5px;margin-left:8px;padding:3px 10px;border-radius:999px;font-size:10px;font-weight:700;cursor:pointer;border:1px solid;vertical-align:middle;background:#fff}
-.pt-st-ok{color:#15803d;border-color:#bbf7d0;background:#f0fdf4}
-.pt-st-diff{color:#b91c1c;border-color:#fecaca;background:#fef2f2}
-.pt-st-partial{color:#b45309;border-color:#fde68a;background:#fffbeb}
-/* v3.2.0: строки значения перекрашиваются ВНУТРИ ячейки — сетка сайта не ломается */
-.pt-row-ok .props-list__item-value:last-child,.pt-row-ok td:last-child{background:rgba(21,128,61,.07)!important;box-shadow:inset 3px 0 0 #22c55e}
-.pt-row-diff .props-list__item-value:last-child,.pt-row-diff td:last-child{background:rgba(185,28,28,.07)!important;box-shadow:inset 3px 0 0 #ef4444}
-.pt-row-partial .props-list__item-value:last-child,.pt-row-partial td:last-child{background:rgba(180,83,9,.07)!important;box-shadow:inset 3px 0 0 #f59e0b}
-.pt-line{display:block;margin:2px 0;padding:3px 8px;border-radius:6px;font-size:12px;font-weight:600;line-height:1.35}
-.pt-line-ok{background:#e6f6ec!important;color:#0b5c33!important;border-left:3px solid #16a34a}
-.pt-line-diff{background:#fbdcdc!important;color:#8f1410!important;border-left:3px solid #dc2626}
-.pt-cell-ok{background:rgba(21,128,61,.07)!important;box-shadow:inset 3px 0 0 #22c55e}
-.pt-cell-diff{background:rgba(185,28,28,.07)!important;box-shadow:inset 3px 0 0 #ef4444}
-.pt-cell-partial{background:rgba(180,83,9,.07)!important;box-shadow:inset 3px 0 0 #f59e0b}
-#pt-toast{pointer-events:auto;position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(16px);background:#0d2530;border:1px solid #00c2c7;color:#dff4f6;padding:12px 20px;border-radius:12px;font-size:13px;font-weight:600;opacity:0;visibility:hidden;transition:.25s;z-index:2147483647}
-#pt-toast.show{opacity:1;visibility:visible;transform:translateX(-50%)}
-`);
-const root = document.createElement('div');
-root.id = 'pt-root';
-root.innerHTML = '<button id="pt-toggle"><span class="led"></span><span id="pt-ttxt">Сверка TV v' + VER + '</span></button>' +
-'<div id="pt-panel"><div id="pt-head"><div class="logo">TV</div><b>Philips-TV&nbsp;Сверка</b><span class="ver">v' + VER + '</span>' +
-'<button id="pt-run" class="pt-hbtn on">Запустить</button><button id="pt-tr" class="pt-hbtn">Перевод</button><button id="pt-reader" class="pt-hbtn">Reader</button>' +
-'<span class="st" id="pt-st">idle</span><button id="pt-close">✕</button></div><div id="pt-body"></div></div><div id="pt-toast"></div>';
-document.body.appendChild(root);
-const $ = id => document.getElementById(id);
-const body = $('pt-body');
-let last = null, pops = [], toastT = null, manualUrl = GM_getValue('pt_manual_url', '');
-$('pt-tr').classList.toggle('on', showTr);
-$('pt-reader').classList.toggle('on', useReader);
-$('pt-run').onclick = () => { last = null; LOG.length = 0; runNow(); };
-$('pt-toggle').onclick = () => $('pt-panel').classList.toggle('open');
-$('pt-close').onclick = () => $('pt-panel').classList.remove('open');
-$('pt-tr').onclick = () => { showTr = !showTr; GM_setValue('pt_tr', showTr); $('pt-tr').classList.toggle('on', showTr); if (last) render(); };
-$('pt-reader').onclick = () => { useReader = !useReader; GM_setValue('pt_reader', useReader); $('pt-reader').classList.toggle('on', useReader); toast(useReader ? 'Reader включён' : 'Reader выключен'); };
-function toast(m) { const t = $('pt-toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3000); }
-function setSt(c, t) { $('pt-st').className = 'st ' + c; $('pt-st').textContent = t; $('pt-toggle').className = c; $('pt-ttxt').textContent = t; }
-function setBody(h) { body.innerHTML = h; }
-function closePop() { document.querySelectorAll('.pt-pop').forEach(n => n.remove()); }
-const stTitle = s => s === 'diff' ? 'Расхождение' : s === 'ok' ? 'Совпадает' : s === 'partial' ? 'Частичное совпадение' : 'Только у нас';
-const stIcon = s => s === 'diff' ? '❌' : s === 'ok' ? '✔️' : s === 'partial' ? '⚠️' : '❕';
-function marksHtml(items) { return (items || []).map(m => '<div class="pt-li ' + (m.ok ? 'pt-li-ok' : 'pt-li-diff') + '">' + (m.ok ? '✅' : '❌') + ' ' + esc(m.text) + '</div>').join(''); }
-function makeInline(rec) {
-const b = document.createElement('button'); b.type = 'button';
-b.className = 'pt-inline pt-st-' + (rec.status === 'only_ours' ? 'partial' : rec.status);
-b.textContent = stIcon(rec.status) + ' оф.'; b.title = stTitle(rec.status);
-b.onclick = e => { e.preventDefault(); e.stopPropagation(); showPop(b, rec); };
-return b;
-}
-function showPop(anchor, rec) {
-closePop();
-const p = document.createElement('div'); p.className = 'pt-pop pt-scroll';
-const orig = rec.off || '—', tr = trText(orig);
-let hint = '';
-if (rec.status === 'diff') hint = '<br>На оф. сайте: <b>' + esc(tr || orig) + '</b>';
-else if (rec.status === 'partial') hint = '<br>Часть пунктов не подтверждена оф. сайтом.';
-else if (rec.status === 'only_ours') hint = '<br>Оф. сайт не публикует это поле.';
-p.innerHTML = '<b>' + esc(rec.name) + '</b>' + (rec.offKey ? ' <span style="color:#7fa8b3;font-size:10px">↔ ' + esc(rec.offKey) + '</span>' : '') +
-'<div class="lbl">У нас</div><div class="val">' + (rec.items ? marksHtml(rec.items) : esc(rec.ours || '—')) + '</div>' +
-'<div class="lbl">Оф. — оригинал</div><div class="val off">' + esc(orig) + '</div>' +
-(tr ? '<div class="lbl">Оф. — перевод</div><div class="val tr">' + esc(tr) + '</div>' : '') +
-'<div class="verdict ' + rec.status + '"><b>' + stTitle(rec.status) + '</b>' + hint + '</div>' +
-(rec.notes || []).map(n => '<div class="note">' + esc(n) + '</div>').join('') +
-'<div class="act"><button class="cp">Копировать оригинал</button>' + (tr ? '<button class="cptr">Копировать перевод</button>' : '') + '<button class="sec cl">Закрыть</button></div>';
-document.body.appendChild(p);
-const r = anchor.getBoundingClientRect();
-let left = r.left, top = r.bottom + 8;
-if (top + 360 > innerHeight) top = Math.max(10, r.top - 370);
-if (left + 480 > innerWidth) left = innerWidth - 490;
-p.style.left = Math.max(10, left) + 'px'; p.style.top = Math.max(10, top) + 'px';
-p.querySelector('.cp').onclick = () => { copyText(orig); p.querySelector('.cp').textContent = 'Скопировано ✓'; };
-const ct = p.querySelector('.cptr'); if (ct) ct.onclick = () => { copyText(tr); ct.textContent = 'Скопировано ✓'; };
-p.querySelector('.cl').onclick = closePop;
-}
-document.addEventListener('click', e => { if (!e.target.closest('.pt-pop,.pt-show,.pt-inline')) closePop(); });
-window.addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); });
-function offCell(rec) {
-const orig = rec.off || '—', tr = trText(orig);
-return showTr && tr && tr !== orig ? '<span class="pt-off-tr">' + esc(tr) + '</span><span class="pt-off-orig">' + esc(orig) + '</span>' : '<span class="pt-off-tr">' + esc(orig) + '</span>';
-}
-function tableHtml(rows, all) {
-const list = all ? rows : rows.filter(r => r.status !== 'ok');
-if (!list.length) return '<div class="pt-empty">Расхождений не найдено ✔</div>';
-return '<table class="pt-table"><thead><tr><th>Поле</th><th>У нас</th><th>Оф. сайт</th><th></th></tr></thead><tbody>' +
-list.map(r => { const i = pops.length; pops.push(r);
-return '<tr class="' + r.status + '"><td class="f">' + esc(r.name) + '</td><td>' + (r.items ? marksHtml(r.items) : esc(r.ours || '—')) + '</td><td>' + offCell(r) + '</td><td><button class="pt-show ' + r.status + '" data-pop="' + i + '">' + stIcon(r.status) + '</button></td></tr>'; }).join('') + '</tbody></table>';
-}
-function chips(rows) {
-const d = rows.filter(r => r.status === 'diff').length, p = rows.filter(r => r.status === 'partial').length,
-o = rows.filter(r => r.status === 'ok').length, n = rows.filter(r => r.status === 'only_ours').length;
-return '<div class="pt-chips"><span class="pt-chip diff">расхожд. ' + d + '</span><span class="pt-chip partial">частично ' + p + '</span><span class="pt-chip ok">совпало ' + o + '</span><span class="pt-chip">только у нас ' + n + '</span><span class="pt-chip">полей ' + rows.length + '</span></div>';
-}
-function urlRow() { return '<div class="pt-urlrow"><input id="pt-url" placeholder="URL оф. карточки — вставьте и нажмите OK (запомнится)" value="' + esc(manualUrl) + '"><button class="pt-btn ghost" id="pt-urlgo">OK</button></div>'; }
-function render() {
-if (!last) return;
-pops = [];
-const R = last, off = R.official;
-setBody('<div class="pt-meta"><b>' + esc(R.title) + '</b></div>' +
-'<div class="pt-meta">Бренд: <b>' + esc((BRAND_CFG[R.brand] || {}).title || R.brand || '—') + '</b> · модель: <b>' + esc(R.model || '—') + '</b> · наших полей: ' + R.nOurs + '</div>' + urlRow() +
-'<div class="pt-src"><div class="pt-src-head"><span>' + esc((BRAND_CFG[R.brand] || {}).title || 'Оф. сайт') + (off && off.specs ? ' · полей оф.: ' + Object.keys(off.specs).length : '') + '</span>' + (off && off.url ? '<a href="' + esc(off.url) + '" target="_blank">открыть оф.</a>' : '') + '</div>' +
-(off && off.ok ? '<div style="padding:13px 15px">' + chips(R.rows) + '</div>' + tableHtml(R.rows) +
-'<div class="pt-src-head" data-c="all" style="border-top:1px solid #11303c"><span>Все поля</span><span>' + R.rows.length + '</span></div><div data-b="all" style="display:none">' + tableHtml(R.rows, true) + '</div>'
-: '<div style="padding:12px 15px"><div class="pt-warn">' + esc((off && off.why) || 'нет данных') + '</div></div>') + '</div>' +
-'<div class="pt-src"><div class="pt-src-head" data-c="log"><span>Лог поиска</span><span>' + LOG.length + '</span></div><div data-b="log" style="display:' + (off && !off.ok ? 'block' : 'none') + '"><div class="pt-log">' + esc(LOG.join('\n')) + '</div></div></div>' +
-'<div class="pt-actions"><button class="pt-btn" id="pt-csv">Скачать CSV</button><button class="pt-btn ghost" id="pt-rerun">Перепроверить</button><button class="pt-btn ghost" id="pt-cache">Сброс кэша</button></div>');
-const ug = $('pt-urlgo'); if (ug) ug.onclick = () => { manualUrl = $('pt-url').value.trim(); GM_setValue('pt_manual_url', manualUrl); last = null; LOG.length = 0; runNow(); };
-$('pt-rerun').onclick = () => { last = null; LOG.length = 0; runNow(); };
-$('pt-cache').onclick = () => { try { GM_deleteValue('pt3_off:' + R.brand + ':' + (manualUrl || R.model)); GM_deleteValue('pt3_url:' + R.brand + ':' + R.model); if (typeof GM_listValues === 'function') GM_listValues().filter(k => k.startsWith('pt3_raw:')).forEach(k => GM_deleteValue(k)); } catch (e) {} toast('Кэш сброшен'); last = null; LOG.length = 0; runNow(); };
-$('pt-csv').onclick = exportCsv;
-body.querySelectorAll('.pt-show[data-pop]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); showPop(b, pops[+b.dataset.pop]); });
-body.querySelectorAll('[data-c]').forEach(h => h.onclick = () => { const b = body.querySelector('[data-b="' + h.dataset.c + '"]'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; });
-}
-function updateSt() {
-if (!last) return;
-const d = last.rows.filter(r => r.status === 'diff').length, p = last.rows.filter(r => r.status === 'partial').length;
-const nf = last.official && !last.official.ok ? 1 : 0;
-setSt(nf ? 'miss' : d ? 'diff' : p ? 'miss' : 'ok', nf ? 'не найдено' : d ? d + ' расхожд.' : p ? p + ' частич.' : 'Сверка: совпало');
-}
-/* ===== v3.2.0 подсветка: перекраска строк значения внутри ячейки ===== */
-function paintLines(valEl, rec) {
-if (!valEl || !rec.items || !rec.items.length) return;
-valEl.innerHTML = rec.items.map(m => '<span class="pt-line ' + (m.ok ? 'pt-line-ok' : 'pt-line-diff') + '">' + (m.ok ? '✔ ' : '✕ ') + esc(m.text) + '</span>').join('');
-}
-function highlight(rows) {
-const ROWS = '.props-list__item, .characteristics__row, .product-info__props tr, table.props tr';
-document.querySelectorAll(ROWS).forEach(row => {
-if (row.closest('#pt-root')) return;
-row.classList.remove('pt-row-ok', 'pt-row-diff', 'pt-row-partial');
-row.querySelectorAll('.pt-inline').forEach(n => n.remove());
-});
-document.querySelectorAll(ROWS).forEach(row => {
-if (row.closest('#pt-root')) return;
-const n = row.querySelector('.props-list__item-value:first-child, .characteristics__name, th, td:first-child');
-if (!n) return;
-const name = clean(textOf(n)).replace(/:$/, '');
-const rec = rows.find(r => norm(r.name) === norm(name));
-if (!rec || rec.status === 'only_ours') return;
-row.classList.add('pt-row-' + rec.status);
-const valEl = row.querySelector('.props-list__item-value:nth-child(2), .characteristics__property, td:last-child');
-paintLines(valEl, rec);
-n.appendChild(makeInline(rec));
-});
-}
-const CMP_ROW = '.compare-table-block__row.js-compare-row, .compare-table__row, .compare-row';
-const CMP_NAME = '.js-compare-cell-title, .compare-table__name, th';
-const CMP_CELL = '.js-compare-cell:not(.js-compare-cell-title), .compare-table__value, td:not(:first-child)';
-const CMP_CARD = '.comparison-card.comparison__items-card, .comparison-card, .compare-item';
-function parseCompare() {
-const cards = [...document.querySelectorAll(CMP_CARD)];
-const products = cards.map(c => {
-const a = c.querySelector('a[href*=".html"]') || c.querySelector('a[href]');
-return { title: clean(textOf(c.querySelector('[class*="title"]') || a || c)), href: a ? a.href : '', specs: {} };
-}).filter(p => p.title);
-if (!products.length) return { products: [], rows: [] };
-const rows = [];
-document.querySelectorAll(CMP_ROW).forEach(r => {
-const n = r.querySelector(CMP_NAME); if (!n) return;
-const name = clean(textOf(n)).replace(/:$/, ''); if (!name) return;
-const cells = [...r.querySelectorAll(CMP_CELL)].slice(0, products.length);
-cells.forEach((c, i) => { const v = clean(textOf(c)); if (v && products[i].specs[name] == null) products[i].specs[name] = v; });
-rows.push({ name, cells });
-});
-return { products, rows };
-}
-function highlightCompare(packs, parsed) {
-document.querySelectorAll(CMP_CELL).forEach(c => { c.classList.remove('pt-cell-ok', 'pt-cell-diff', 'pt-cell-partial'); c.querySelectorAll('.pt-inline').forEach(n => n.remove()); });
-(parsed.rows || []).forEach(pr => {
-pr.cells.forEach((cell, i) => {
-const pk = packs[i]; if (!pk) return;
-const rec = pk.rows.find(r => norm(r.name) === norm(pr.name));
-if (!rec || rec.status === 'only_ours') return;
-cell.classList.add('pt-cell-' + rec.status);
-paintLines(cell, rec);
-cell.appendChild(makeInline(rec));
-});
-});
-}
-const csvEsc = v => '"' + String(v == null ? '' : v).replace(/[\r\n]+/g, ' / ').replace(/"/g, '""') + '"';
-function exportCsv() {
-if (!last) return toast('Нет данных');
-const head = ['URL', 'Бренд', 'Модель', 'Поле', 'У нас', 'Оф. поле', 'Оф. оригинал', 'Оф. перевод', 'Статус', 'Заметки'];
-const lines = [head.map(csvEsc).join(';')];
-const exportRows = last.type === 'compare' ? (last.items || []).flatMap(it => (it.rows || []).map(r => ({ ...r, brand: it.brand, model: it.model, sourceUrl: it.href }))) : last.rows.map(r => ({ ...r, brand: last.brand, model: last.model, sourceUrl: location.href }));
-exportRows.forEach(r => lines.push([r.sourceUrl || location.href, (BRAND_CFG[r.brand] || {}).title || '', r.model || '', r.name,
-r.items ? r.items.map(m => (m.ok ? '✅' : '❌') + ' ' + m.text).join(' | ') : r.ours, r.offKey || '', r.off || '', trText(r.off || '') || '', stTitle(r.status), (r.notes || []).join(' | ')].map(csvEsc).join(';')));
-const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-a.download = 'philips-tv-spec-' + (last.model || 'report') + '.csv';
-document.body.appendChild(a); a.click(); a.remove();
-setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-toast('CSV скачан');
-}
-async function runNow() {
-$('pt-panel').classList.add('open');
-setSt('wait', 'читаю…');
-if (/\/compare\//.test(location.pathname)) { await runCompare(); return; }
-const ours = parseOurs(document);
-const brand = detectBrand(ours.specs, ours.title, location.pathname + location.search);
-const model = extractModel(brand, ours.title, location.pathname + location.search, ours.specs);
-const nOurs = Object.keys(ours.specs).filter(k => !SKIP.test(k)).length;
-setBody('<div class="pt-meta"><b>' + esc(ours.title) + '</b></div><div class="pt-meta">Бренд: <b>' + esc((BRAND_CFG[brand] || {}).title || 'не определён') + '</b> · модель: <b>' + esc(model || '—') + '</b> · наших полей: ' + nOurs + '</div>' + urlRow() + '<div class="pt-meta" id="pt-step">Поиск оф. карточки…</div>');
-const ug = $('pt-urlgo'); if (ug) ug.onclick = () => { manualUrl = $('pt-url').value.trim(); GM_setValue('pt_manual_url', manualUrl); last = null; LOG.length = 0; runNow(); };
-const step = m => { const e = $('pt-step'); if (e) e.textContent = m; };
-let official;
-if (!brand) official = { ok: false, why: 'бренд не определён — автоматический поиск остановлен' };
-else if (!manualUrl && !model) official = { ok: false, why: 'модель не определена — автоматический поиск остановлен, чтобы не выбрать чужой телевизор' };
-else {
-try {
-official = await Promise.race([
-loadOfficial(brand || 'samsung', model, manualUrl, step),
-new Promise(res => setTimeout(() => res({ ok: false, why: 'таймаут поиска' }), OVERALL_MS))
-]);
-} catch (e) { official = { ok: false, why: String(e && e.message || e) }; }
-}
-const rows = official.ok ? buildRows(ours.specs, official.specs) : [];
-if (official.ok) highlight(rows);
-last = { title: ours.title, brand, model, rows, official, nOurs };
-render(); updateSt();
-}
-async function runCompare() {
-setBody('<div class="pt-meta">Читаю товары со страницы сравнения…</div>');
-let parsed = { products: [], rows: [] };
-for (let i = 0; i < 12; i++) { parsed = parseCompare(); if (parsed.products.length) break; await sleep(700); }
-if (!parsed.products.length) { setBody('<div class="pt-warn">Товары для сравнения не найдены.</div>'); setSt('', 'Сверка TV'); return; }
-const packs = [], items = [];
-for (let i = 0; i < parsed.products.length; i++) {
-const p = parsed.products[i];
-const brand = detectBrand(p.specs, p.title, p.href);
-const model = extractModel(brand, p.title, p.href, p.specs);
-setBody('<div class="pt-meta">Товар ' + (i + 1) + '/' + parsed.products.length + ': <b>' + esc(model || p.title) + '</b>…</div>');
-let official;
-try { official = brand && model ? await loadOfficial(brand, model, '', null) : { ok: false, why: !brand ? 'бренд не определён' : 'модель не определена — поиск остановлен' }; }
-catch (e) { official = { ok: false, why: String(e && e.message || e) }; }
-const rows = official.ok ? buildRows(p.specs, official.specs) : [];
-packs.push({ rows, official });
-items.push({ title: p.title, href: p.href, brand, model, rows, official });
-}
-highlightCompare(packs, parsed);
-last = { type: 'compare', items, rows: [], official: items[0] ? items[0].official : null, title: 'Сравнение', brand: '', model: '', nOurs: 0 };
-/* для compare рисуem сводку */
-pops = [];
-let html = '';
-items.forEach(it => {
-html += '<div class="pt-meta" style="margin-top:8px"><b>' + esc(it.title) + '</b> · ' + esc((BRAND_CFG[it.brand] || {}).title || '?') + ' · ' + esc(it.model || '—') + '</div>' +
-'<div class="pt-src"><div class="pt-src-head"><span>' + esc(it.model || '') + '</span>' + (it.official.url ? '<a href="' + esc(it.official.url) + '" target="_blank">оф.</a>' : '') + '</div>' +
-(it.official.ok ? '<div style="padding:13px 15px">' + chips(it.rows) + '</div>' + tableHtml(it.rows) : '<div style="padding:12px 15px"><div class="pt-warn">' + esc(it.official.why || 'не найдено') + '</div></div>') + '</div>';
-});
-setBody(html + '<div class="pt-actions"><button class="pt-btn" id="pt-csv">Общий CSV</button><button class="pt-btn ghost" id="pt-rerun">Перепроверить</button></div>');
-$('pt-csv').onclick = exportCsv;
-$('pt-rerun').onclick = () => { last = null; LOG.length = 0; runNow(); };
-body.querySelectorAll('.pt-show[data-pop]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); showPop(b, pops[+b.dataset.pop]); });
-const d = items.reduce((s, it) => s + it.rows.filter(r => r.status === 'diff').length, 0);
-setSt(d ? 'diff' : 'ok', d ? d + ' расхожд.' : 'Сверка: совпало');
-}
-function init() {
-if (!/philips-tv\.ru$/.test(location.hostname.replace(/^www\./, ''))) return;
-try { GM_registerMenuCommand('Сверить с оф. сайтом бренда', runNow); } catch (e) {}
-setSt('', 'Сверка TV v' + VER);
-}
-init();
+    const clean = value =>
+        String(value == null ? '' : value)
+            .replace(/\u00a0/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+    const norm = value =>
+        clean(value)
+            .toLowerCase()
+            .replace(/ё/g, 'е')
+            .replace(/[™®©«»„“”"']/g, '')
+            .replace(/[–—]/g, '-')
+            .replace(/×/g, 'x')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+    const keyNorm = value =>
+        norm(value)
+            .replace(/\*/g, '')
+            .replace(/:$/, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+    const esc = value =>
+        String(value == null ? '' : value)
+            .replace(/[&<>"']/g, ch => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            })[ch]);
+
+    const unique = arr => [...new Set(arr)];
+
+    const nums = value => {
+        const list = String(value ?? '')
+            .replace(/(\d),(\d)/g, '$1.$2')
+            .match(/\d+(?:\.\d+)?/g);
+        return list ? list.map(Number) : [];
+    };
+
+    const firstNum = value => {
+        const list = nums(value);
+        return list.length ? list[0] : null;
+    };
+
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    function log(message) {
+        LOG.push('[' + new Date().toLocaleTimeString() + '] ' + String(message));
+        if (LOG.length > CONFIG.maxLog) LOG.shift();
+    }
+
+    function safeDecode(value) {
+        try {
+            return decodeURIComponent(String(value || ''));
+        } catch {
+            return String(value || '');
+        }
+    }
+
+    function copyText(value) {
+        try {
+            GM_setClipboard(String(value), 'text');
+        } catch {
+            navigator.clipboard?.writeText(String(value));
+        }
+    }
+
+    function normalizeHost(value) {
+        return String(value || '')
+            .toLowerCase()
+            .replace(/^www\./, '')
+            .replace(/\.$/, '');
+    }
+
+    function isOfficialUrl(url, brand) {
+        try {
+            const u = new URL(url);
+            if (u.protocol !== 'https:') return false;
+            if (u.username || u.password || u.port) return false;
+            const host = normalizeHost(u.hostname);
+            return !!BRANDS[brand]?.hosts.includes(host);
+        } catch {
+            return false;
+        }
+    }
+
+    function textOf(el, multiline = false) {
+        if (!el) return '';
+        const clone = el.cloneNode(true);
+        clone.querySelectorAll(
+            'script,style,svg,img,sup,noscript,.pt361-status-button,.pt361-extra'
+        ).forEach(n => n.remove());
+        clone.querySelectorAll('br').forEach(br => {
+            br.replaceWith(multiline ? '; ' : ' ');
+        });
+        if (multiline) {
+            const li = [...clone.querySelectorAll('li')];
+            if (li.length) {
+                return li.map(n => clean(n.textContent)).filter(Boolean).join('; ');
+            }
+        }
+        return clean(clone.textContent);
+    }
+
+    function listParts(value) {
+        return unique(
+            String(value ?? '')
+                .split(/\s*;\s*|\n+|\s*[•●]\s*/)
+                .map(clean)
+                .filter(Boolean)
+        );
+    }
+
+    function download(name, data, type) {
+        const blob = new Blob([data], { type });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+
+    function diagnostics() {
+        return [
+            'PHILIPS TV CHECKER DIAGNOSTICS',
+            'Version: ' + VERSION,
+            'Page: ' + location.href,
+            'Time: ' + new Date().toISOString(),
+            'Reader: ' + useReader,
+            '',
+            'LOG:',
+            ...LOG
+        ].join('\n');
+    }
+
+    /* =========================================================
+       03. КЭШ И РУЧНЫЕ ССЫЛКИ
+    ========================================================= */
+
+    function cacheGet(key) {
+        const storageKey = CONFIG.cachePrefix + key;
+        try {
+            const raw = GM_getValue(storageKey, '');
+            if (!raw) return null;
+            const obj = JSON.parse(raw);
+            if (!obj || !obj.time || Date.now() - obj.time > CONFIG.cacheTTL) {
+                GM_deleteValue(storageKey);
+                return null;
+            }
+            return obj.data;
+        } catch {
+            return null;
+        }
+    }
+
+    function cacheSet(key, data) {
+        try {
+            GM_setValue(
+                CONFIG.cachePrefix + key,
+                JSON.stringify({ time: Date.now(), data })
+            );
+        } catch (e) {
+            log('[CACHE WRITE ERROR] ' + e);
+        }
+    }
+
+    function clearCache() {
+        let removed = 0;
+        const prefixes = [
+            'pt361_off:',
+            'pt361_url:',
+            'pt361_raw:',
+            'pt360_off:',
+            'pt360_url:',
+            'pt360_raw:',
+            'pt3_off:',
+            'pt3_url:',
+            'pt3_raw:'
+        ];
+        for (const key of GM_listValues()) {
+            if (prefixes.some(prefix => key.startsWith(prefix))) {
+                GM_deleteValue(key);
+                removed++;
+            }
+        }
+        log('[CACHE CLEAR] removed=' + removed);
+        return removed;
+    }
+
+    function manualKey(brand, model) {
+        return 'pt361_manual:' + brand + ':' + String(model || '').toUpperCase();
+    }
+
+    function getManualUrl(brand, model) {
+        if (!brand || !model) return '';
+        return GM_getValue(manualKey(brand, model), '');
+    }
+
+    function setManualUrl(brand, model, url) {
+        if (!brand || !model) return;
+        const key = manualKey(brand, model);
+        if (clean(url)) GM_setValue(key, clean(url));
+        else GM_deleteValue(key);
+    }
+
+    /* =========================================================
+       04. МОДЕЛИ И БРЕНДЫ
+    ========================================================= */
+
+    const MODEL_RE = {
+        philips:
+            /\b(\d{2,3}(?:PUS|PQS|PML|OLED|PHD|PUT|PMS|MLED|HFL|THE|PFS|PFT|PFL|PHS|PHT)\d{3,5}(?:[\/_-]\d{2})?)\b/i,
+        samsung:
+            /\b((?:QE|UE|GU|TQ|GQ|UA|LS|QN)\d{2,3}[A-Z0-9]{4,16})\b/i,
+        lg:
+            /\b((?:OLED\d{2,3}|QNED\d{2,3}|\d{2,3}(?:QNED|NANO|UR|UQ|UP|UM|UN|SM|SK|SJ|ART|UT))[A-Z0-9]{2,14})\b/i,
+        tcl:
+            /\b(\d{2,3}[CPVXSAQM]\d{3,4}[A-Z0-9]{0,6})\b/i
+    };
+
+    const BRAND_NAMES = {
+        philips: /philips|филипс/i,
+        samsung: /samsung|самсунг/i,
+        lg: /(?:^|[^a-z])lg(?:[^a-z]|$)|элджи|эльджи/i,
+        tcl: /(?:^|[^a-z])tcl(?:[^a-z]|$)/i
+    };
+
+    function normalizeModel(brand, model) {
+        let m = clean(model).toUpperCase();
+        if (brand === 'philips') m = m.replace(/[_-](\d{2})$/, '/$1');
+        return m;
+    }
+
+    function philipsBase(model) {
+        return normalizeModel('philips', model).replace(/\/\d{2}$/, '');
+    }
+
+    function detectBrand(specs, title, url) {
+        const explicit = specs.find(s =>
+            /^(бренд|производитель|марка)$/i.test(clean(s.name))
+        );
+        if (explicit) {
+            for (const [brand, re] of Object.entries(BRAND_NAMES)) {
+                if (re.test(explicit.value)) return brand;
+            }
+        }
+
+        const titleBrands = Object.entries(BRAND_NAMES)
+            .filter(([, re]) => re.test(title || ''));
+        if (titleBrands.length === 1) return titleBrands[0][0];
+
+        const modelFields = specs
+            .filter(s => /модель|артикул/i.test(s.name))
+            .map(s => s.value)
+            .join(' ');
+        const source = [title, url, modelFields].join(' ');
+
+        if (MODEL_RE.philips.test(source)) return 'philips';
+
+        const detected = Object.entries(MODEL_RE)
+            .filter(([, re]) => re.test(source));
+        if (detected.length === 1) return detected[0][0];
+
+        return null;
+    }
+
+    function extractModel(brand, specs, title, url) {
+        if (!MODEL_RE[brand]) return '';
+        const candidates = [
+            ...specs.filter(s => /^модель$/i.test(s.name)).map(s => s.value),
+            ...specs.filter(s => /артикул|маркет.*модель/i.test(s.name)).map(s => s.value),
+            title,
+            safeDecode(url)
+        ];
+        for (const candidate of candidates) {
+            const m = String(candidate || '').match(MODEL_RE[brand]);
+            if (m) return normalizeModel(brand, m[1]);
+        }
+        return '';
+    }
+
+    /* =========================================================
+       05. ЧТЕНИЕ НАШЕГО САЙТА
+    ========================================================= */
+
+    const SKIP =
+        /^(ean13|глав склад|новинка|sale|ym|seo|маржа|аксессуары|к этой модели|похожие модели|фотографии|видео$|документация|описание|иконки|лейблы|бренд|производитель$|марка$|модель$|_unid|стоимость доставки|склад|я\.маркет|поисковой индекс|артикул|видеообложка|мрц|оценка|полный обзор|популярные|основные преимущества|символьный код|сортировка|активность|линейка|интерьерная серия)/i;
+
+    function parseOurs(doc) {
+        const specs = [];
+        const seen = new Set();
+
+        function add(name, value, group, nameEl, valueEl) {
+            name = clean(name).replace(/:$/, '');
+            value = clean(value);
+            if (!name || !value) return;
+            const id = keyNorm(group) + ':' + keyNorm(name);
+            if (seen.has(id)) return;
+            seen.add(id);
+            specs.push({
+                name,
+                value,
+                group: group || 'Прочее',
+                nameEl,
+                valueEl
+            });
+        }
+
+        doc.querySelectorAll('.props-list__item').forEach(row => {
+            const cells = row.querySelectorAll('.props-list__item-value');
+            if (cells.length < 2) return;
+            const group = row.closest('.accordeons__item,.accordeon');
+            const groupTitle = textOf(group?.querySelector('.accordeon__title'));
+            add(
+                textOf(cells[0]),
+                textOf(cells[1], true),
+                groupTitle,
+                cells[0],
+                cells[1]
+            );
+        });
+
+        doc.querySelectorAll('.characteristics__row,.spec-row').forEach(row => {
+            const nameEl = row.querySelector('.characteristics__name,.spec-name,.name');
+            const valueEl = row.querySelector('.characteristics__property,.spec-value,.value');
+            if (!nameEl || !valueEl) return;
+            add(
+                textOf(nameEl),
+                textOf(valueEl, true),
+                'Прочее',
+                nameEl,
+                valueEl
+            );
+        });
+
+        doc.querySelectorAll('.product-info__props tr,table.props tr').forEach(row => {
+            const cells = row.querySelectorAll('th,td');
+            if (cells.length < 2) return;
+            add(
+                textOf(cells[0]),
+                textOf(cells[cells.length - 1], true),
+                'Прочее',
+                cells[0],
+                cells[cells.length - 1]
+            );
+        });
+
+        return {
+            title: textOf(doc.querySelector('h1')) || clean(doc.title),
+            href: location.href,
+            specs
+        };
+    }
+
+    /* =========================================================
+       06. СЛОВАРЬ ХАРАКТЕРИСТИК И КОДОВ PHILIPS
+    ========================================================= */
+
+    const FIELD_DEFINITIONS = [
+        // ЭКРАН
+        ['diag', 'Диагональ экрана', 'diag', [
+            'размер экрана',
+            'диагональ',
+            'диагональ экрана (дюймы)',
+            'размер экрана по диагонали',
+            'diagonal screen size (inch)',
+            'screen size',
+            'screen size (inch)',
+            'размер на екрана по диагонал (инчове)',
+            'діагональ екрана (у дюймах)'
+        ]],
+        ['diag_cm', 'Диагональ экрана в см', 'diag', [
+            'диагональ экрана (в метрической системе)',
+            'диагональ экрана (см)',
+            'diagonal screen size (metric)',
+            'размер на екрана по диагонал (метрична с-ма)'
+        ]],
+        ['resolution', 'Разрешение экрана', 'resolution', [
+            'разрешение',
+            'разрешение панели',
+            'panel resolution',
+            'display resolution',
+            'screen resolution',
+            'разделителна способност на екрана',
+            'роздільна здатність екрана'
+        ]],
+        ['panel', 'Тип экрана', 'panel', [
+            'тип матрицы',
+            'тип панели',
+            'отображать',
+            'display',
+            'panel technology',
+            'display technology',
+            'дисплей',
+            'тип дисплея'
+        ]],
+        ['refresh', 'Собственная частота обновления', 'hz', [
+            'встроенная частота обновления',
+            'частота обновления экрана',
+            'частота обновления',
+            'нативная частота обновления',
+            'native refresh rate',
+            'refresh rate',
+            'основна скорост на обновяване',
+            'власна частота оновлення'
+        ]],
+        ['vrr', 'Переменная частота обновления', 'feature', [
+            'vrr',
+            'variable refresh rate',
+            'vrr (переменная смена кадров)',
+            'игры с поддержкой переменной частоты обновления (vrr)'
+        ]],
+        ['picture_processor', 'Процессор изображения', 'text', [
+            'процессор',
+            'видеопроцессор',
+            'видеопроцессор изображения',
+            'процессор обработки изображения',
+            'видео процесор',
+            'система обработки изображений',
+            'picture engine',
+            'picture processor',
+            'picture processing',
+            'picture processing engine',
+            'processor',
+            'блок за обработка на картината'
+        ]],
+        ['picture_enhancement', 'Улучшение изображения', 'list', [
+            'технологии улучшения изображения',
+            'улучшения изображения',
+            'улучшение качества изображения',
+            'picture enhancement',
+            'picture enhancements',
+            'подобрение на картината',
+            'подобрения на картината',
+            'покращення зображення'
+        ]],
+        ['hdr', 'Тип HDR', 'list', [
+            'hdr',
+            'поддержка hdr',
+            'форматы hdr',
+            'поддерживаемые форматы hdr',
+            'hdr технологии',
+            'hdr формат',
+            'hdr support',
+            'hdr formats',
+            'hdr поддръжка',
+            'hdr (расширенный динамический диапазон)'
+        ]],
+        ['brightness', 'Яркость', 'number', [
+            'brightness',
+            'яркост'
+        ]],
+        ['contrast', 'Контрастность', 'text', [
+            'contrast ratio',
+            'contrast'
+        ]],
+        ['backlight', 'Тип подсветки', 'text', [
+            'backlight',
+            'backlight type'
+        ]],
+        ['view_angle', 'Угол обзора', 'number', [
+            'viewing angle',
+            'зрителен ъгъл'
+        ]],
+        ['resolution_rate', 'Разрешение - частота обновления', 'list', [
+            'разделителна способност - скорост на обновяване',
+            'resolution - refresh rate',
+            'resolution and refresh rate'
+        ]],
+
+        // AMBILIGHT
+        ['ambilight', 'Функции Ambilight', 'list', [
+            'возможности ambilight',
+            'функции подсветки ambilight',
+            'ambilight features',
+            'функции на ambilight',
+            'функції ambilight'
+        ]],
+        ['ambilight_version', 'Версия Ambilight', 'text', [
+            'подсветка ambilight',
+            'тип ambilight',
+            'версия подсветки ambilight',
+            'тип подсветки ambilight',
+            'версия с подсветкой ambilight',
+            'ambilight version',
+            'версия на ambilight',
+            'версия с ambilight',
+            'версия ambilight'
+        ]],
+
+        // SMART TV
+        ['os', 'Операционная система', 'os', [
+            'ос',
+            'операционная система (ос)',
+            'операционная система smart tv',
+            'платформа smart tv',
+            'smart tv платформа',
+            'ос телевизора',
+            'smart tv os',
+            'operating system',
+            'os',
+            'операционна система',
+            'операційна система'
+        ]],
+        ['apps', 'Приложения для Smart TV', 'list', [
+            'приложения для smarttv',
+            'приложения для смарт тв',
+            'smart tv apps',
+            'smart tv applications',
+            'приложения от smart tv'
+        ]],
+        ['memory', 'Объём памяти', 'memory', [
+            'объем памяти',
+            'размер памяти',
+            'размер памяти (флэш-память)',
+            'memory size (flash)',
+            'размер на паметта (флаш)'
+        ]],
+        ['voice_assistant', 'Голосовой помощник', 'list', [
+            'voice assistant',
+            'voice assistants',
+            'гласов асистент',
+            'голосовий помічник'
+        ]],
+        ['browser', 'Веб-браузер', 'feature', [
+            'web browser',
+            'internet browser',
+            'уеб браузър'
+        ]],
+        ['interactive_tv', 'Интерактивное телевидение', 'list', [
+            'interactive tv',
+            'интерактивна телевизия'
+        ]],
+        ['tts', 'Поддержка TTS', 'feature', [
+            'tts support',
+            'tts поддръжка'
+        ]],
+        ['smart_home', 'Умный дом', 'list', [
+            'управление умным домом',
+            'smart home',
+            'smart home experience',
+            'изживяване тип интелигентен дом'
+        ]],
+
+        // МУЛЬТИМЕДИА
+        ['video_formats', 'Форматы воспроизведения видео', 'list', [
+            'video playback formats',
+            'video playback format',
+            'формати за възпроизвеждане на видеоклипове',
+            'формати відтворення відео'
+        ]],
+        ['music_formats', 'Форматы воспроизведения музыки', 'list', [
+            'music playback formats',
+            'audio playback formats',
+            'формати за възпроизвеждане на музика',
+            'формати відтворення музики'
+        ]],
+        ['subtitle_formats', 'Поддержка форматов субтитров', 'list', [
+            'форматы субтитров',
+            'subtitles formats support',
+            'subtitle formats support',
+            'поддържани формати на субтитрите'
+        ]],
+        ['image_formats', 'Форматы воспроизведения изображений', 'list', [
+            'picture playback formats',
+            'image playback formats',
+            'формати за възпроизвеждане на изображения'
+        ]],
+
+        // ЗВУК
+        ['audio', 'Аудио', 'text', [
+            'audio'
+        ]],
+        ['audio_power', 'Выходная мощность', 'power', [
+            'мощность аудиосистемы',
+            'мощность звука',
+            'мощность динамиков',
+            'общая мощность звука',
+            'суммарная мощность звука',
+            'выходная мощность (rms)',
+            'выходная мощность (среднеквадратичная)',
+            'вых. мощность звука (ср.кв.значение)',
+            'output power (rms)',
+            'sound output (rms)',
+            'изходна мощност (rms)'
+        ]],
+        ['speakers', 'Конфигурация динамиков', 'text', [
+            'система динамиков',
+            'конфигурация аудиосистемы',
+            'speaker configuration',
+            'конфигурация на високоговорител'
+        ]],
+        ['speaker_type', 'Тип динамика', 'text', [
+            'speaker type',
+            'main speaker',
+            'основен високоговорител'
+        ]],
+        ['audio_codec', 'Кодек', 'list', [
+            'аудио кодек',
+            'audio codec',
+            'codec'
+        ]],
+        ['sound_enhancement', 'Улучшение звука', 'list', [
+            'sound enhancement',
+            'sound enhancements',
+            'подобрение на звука'
+        ]],
+        ['headphones', 'Характеристики наушников', 'list', [
+            'headphone features',
+            'функции на слушалки'
+        ]],
+        ['sound_engine', 'Звуковой движок', 'text', [
+            'sound engine',
+            'звукова система'
+        ]],
+        ['dolby_atmos', 'Dolby Atmos', 'feature', [
+            'поддержка dolby atmos'
+        ]],
+
+        // ПОДКЛЮЧЕНИЯ
+        ['hdmi_count', 'Количество HDMI-подключений', 'count', [
+            'количество разъемов hdmi',
+            'количество входов hdmi',
+            'количество hdmi',
+            'наличие hdmi',
+            'разъем hdmi',
+            'разъём hdmi',
+            'hdmi-вход',
+            'hdmi вход',
+            'hdmi-входы',
+            'порт hdmi',
+            'порты hdmi',
+            'интерфейс hdmi',
+            'hdmi разъем',
+            'hdmi',
+            'number of hdmi connections',
+            'number of hdmi ports',
+            'number of hdmi inputs',
+            'hdmi connections',
+            'брой hdmi връзки',
+            'брой hdmi входове'
+        ]],
+        ['usb_count', 'Количество USB-портов', 'count', [
+            'количество usb',
+            'количество usb-накопителей',
+            'количество разъемов usb',
+            'количество usb разъемов',
+            'наличие usb',
+            'usb',
+            'usb-вход',
+            'usb вход',
+            'разъем usb',
+            'разъём usb',
+            'usb порт',
+            'usb-порты',
+            'usb connections',
+            'number of usb ports',
+            'брой usb портове'
+        ]],
+        ['hdmi_features', 'Функции HDMI', 'list', [
+            'характеристики hdmi',
+            'hdmi features',
+            'hdmi функции'
+        ]],
+        ['hdmi21', 'Функции HDMI 2.1', 'list', [
+            'hdmi 2.1 features',
+            'hdmi 2.1 функции'
+        ]],
+        ['hdmi_arc', 'HDMI ARC', 'arc', [
+            'hdmi с каналом возврата звука',
+            'обратный звуковой канал (hdmi)',
+            'audio return channel',
+            'hdmi earc'
+        ]],
+        ['hdcp', 'HDCP', 'text', [
+            'hdcp 2.3',
+            'hdcp 2,3'
+        ]],
+        ['easylink', 'EasyLink (HDMI-CEC)', 'list', [
+            'easylink',
+            'easylink (hdmi-cec)',
+            'anynet плюс (hdmi-cec)',
+            'simplink (hdmi cec)'
+        ]],
+        ['easylink2', 'EasyLink 2.0', 'list', [
+            'easylink 2.0'
+        ]],
+        ['wireless', 'Беспроводное соединение', 'list', [
+            'беспроводные подключения',
+            'беспроводная связь',
+            'беспроводные соединения',
+            'wireless connection',
+            'wireless connections',
+            'wireless connectivity',
+            'безжична връзка',
+            'безжични връзки'
+        ]],
+        ['wifi', 'Wi-Fi', 'text', [
+            'wifi',
+            'вай-фай'
+        ]],
+        ['bluetooth', 'Bluetooth', 'text', [
+            'поддержка bluetooth',
+            'bluetooth support'
+        ]],
+        ['ethernet', 'Ethernet', 'feature', [
+            'порт ethernet (lan)',
+            'ethernet-вход',
+            'ethernet-lan rj-45'
+        ]],
+
+        // ИГРЫ
+        ['gaming', 'Игровые функции', 'list', [
+            'игры',
+            'gaming',
+            'gaming features',
+            'игри'
+        ]],
+        ['gamebar', 'Игровая панель', 'feature', [
+            'панель управления игрой',
+            'game bar',
+            'gaming bar',
+            'гейминг лента за управление'
+        ]],
+        ['allm', 'ALLM', 'feature', [
+            'автовключение игрового режима (allm)',
+            'allm (режим низкой задержки)',
+            'auto low latency mode'
+        ]],
+        ['freesync', 'FreeSync', 'text', [
+            'технология freesync amd',
+            'freesync совместимость (amd)'
+        ]],
+        ['gsync', 'G-SYNC', 'feature', [
+            'g-sync совместимость (nvidia)'
+        ]],
+        ['hgig', 'Режим HGIG', 'feature', [
+            'hgig'
+        ]],
+
+        // ТЮНЕР
+        ['digital_tv', 'Цифровое телевидение', 'list', [
+            'цифровое телевещание',
+            'цифровой тюнер',
+            'цифровые тюнеры',
+            'тюнер dvb',
+            'тюнеры цифрового телевидения',
+            'digital tv',
+            'digital tv reception',
+            'цифров телевизор'
+        ]],
+        ['signal', 'Индикация уровня сигнала', 'feature', [
+            'signal strength indication',
+            'индикатор за силата на сигнала'
+        ]],
+        ['teletext', 'Телетекст', 'text', [
+            'teletext',
+            'телетекст (ttxt)'
+        ]],
+        ['hevc', 'Поддержка HEVC', 'feature', [
+            'hevc support',
+            'hevc поддръжка'
+        ]],
+        ['epg', 'Электронный телегид', 'feature', [
+            'epg',
+            'electronic programme guide'
+        ]],
+
+        // ЭНЕРГОПОТРЕБЛЕНИЕ
+        ['energy_sdr', 'Энергетический класс для SDR', 'text', [
+            'energy class for sdr',
+            'energy efficiency class (sdr)',
+            'енергиен клас за sdr'
+        ]],
+        ['energy_hdr', 'Энергетический класс для HDR', 'text', [
+            'класс энергии для hdr',
+            'energy class for hdr',
+            'energy efficiency class (hdr)',
+            'енергиен клас за hdr'
+        ]],
+        ['energy_class', 'Класс энергоэффективности', 'text', [
+            'класс энергопотребления',
+            'energy efficiency class'
+        ]],
+        ['standby_power', 'Потребление в режиме ожидания', 'power', [
+            'энергопотребление (в режиме ожидания)',
+            'потребление в режиме ожидания (вт)',
+            'потребление энергии в режиме ожидания',
+            'standby power consumption',
+            'консумация в режим на готовност'
+        ]],
+        ['network_standby', 'Потребление в сетевом режиме ожидания', 'power', [
+            'power consumption in networked standby',
+            'networked standby power consumption'
+        ]],
+        ['max_power', 'Максимальная потребляемая мощность', 'power', [
+            'энергопотребление (макс.)',
+            'maximum power consumption'
+        ]],
+        ['typical_power', 'Типичная потребляемая мощность', 'power', [
+            'потребляемая мощность (типичное значение)',
+            'typical power consumption'
+        ]],
+        ['power_sdr', 'Потребляемая мощность SDR', 'power', [
+            'power consumption in sdr',
+            'on mode power demand for sdr'
+        ]],
+        ['power_hdr', 'Потребляемая мощность HDR', 'power', [
+            'потребляемая мощность в режиме hdr',
+            'power consumption in hdr',
+            'on mode power demand for hdr'
+        ]],
+        ['mains', 'Сетевое питание', 'text', [
+            'блок питания',
+            'mains power',
+            'power supply'
+        ]],
+        ['eprel', 'Номер регистрации EPREL', 'text', [
+            'eprel registration numbers',
+            'eprel registration number',
+            'eprel регистрационни номера'
+        ]],
+        ['eco', 'Функции энергосбережения', 'list', [
+            'энергосбережение',
+            'power saving features',
+            'energy saving features'
+        ]],
+        ['light_sensor', 'Датчик освещенности', 'feature', [
+            'ambient light sensor',
+            'light sensor'
+        ]],
+
+        // ГАБАРИТЫ И ВЕС
+        ['dims_stand', 'Размеры с подставкой', 'dimensions', [
+            'габариты с подставкой',
+            'размер с подставкой (шxвxг)',
+            'размеры с подставкой (шxвxг)',
+            'телевизор с подставкой (ш x в x г)',
+            'dimensions with stand',
+            'set dimensions with stand'
+        ]],
+        ['dims_no_stand', 'Размеры без подставки', 'dimensions', [
+            'габариты без подставки',
+            'размер без подставки (шxвxг)',
+            'телевизор без подставки (ш x в x г)',
+            'dimensions without stand',
+            'set dimensions without stand'
+        ]],
+        ['dims_pack', 'Размеры в упаковке', 'dimensions', [
+            'габариты в упаковке',
+            'размеры в упаковке (шxвxг)',
+            'размер в упаковке (шxвxг)',
+            'упаковочная коробка (ш x в x г)',
+            'packaging dimensions'
+        ]],
+        ['width', 'Ширина телевизора', 'length', [
+            'ширина устройства',
+            'ширина без подставки',
+            'set width',
+            'width of device'
+        ]],
+        ['height', 'Высота телевизора', 'length', [
+            'высота устройства',
+            'высота без подставки',
+            'set height'
+        ]],
+        ['depth', 'Глубина телевизора', 'length', [
+            'глубина устройства',
+            'глубина без подставки',
+            'set depth'
+        ]],
+        ['width_stand', 'Ширина с подставкой', 'length', [
+            'set width (with stand)',
+            'set width with stand'
+        ]],
+        ['height_stand', 'Высота с подставкой', 'length', [
+            'set height (with stand)',
+            'set height with stand'
+        ]],
+        ['depth_stand', 'Глубина с подставкой', 'length', [
+            'set depth (with stand)',
+            'set depth with stand'
+        ]],
+        ['weight', 'Вес без подставки', 'weight', [
+            'вес телевизора без подставки',
+            'вес изделия',
+            'product weight',
+            'weight without stand',
+            'тегло на изделието'
+        ]],
+        ['weight_stand', 'Вес с подставкой', 'weight', [
+            'вес телевизора с подставкой',
+            'product weight (+stand)',
+            'product weight with stand',
+            'weight with stand'
+        ]],
+        ['weight_pack', 'Вес в упаковке', 'weight', [
+            'вес, включая упаковку.',
+            'вес с упаковкой',
+            'weight incl. packaging',
+            'weight including packaging'
+        ]],
+        ['vesa', 'Крепление VESA', 'vesa', [
+            'настенное крепление vesa',
+            'размер vesa',
+            'стандарт vesa',
+            'размер настенного крепления',
+            'vesa',
+            'vesa mount',
+            'спецификации vesa',
+            'крепление стандарта vesa (шxв)',
+            'совместимость с настенным креплением',
+            'vesa wall mount compatible',
+            'wall mount compatible'
+        ]],
+
+        // КОМПЛЕКТАЦИЯ И ДИЗАЙН
+        ['accessories', 'Комплектация', 'list', [
+            'в комплект входят аксессуары',
+            'в комплект входят',
+            'included accessories',
+            'accessories included'
+        ]],
+        ['remote', 'Пульт ДУ', 'text', [
+            'пульт дистанционного управления',
+            'remote control'
+        ]],
+        ['power_cable', 'Сетевой кабель', 'feature', [
+            'power cable',
+            'power cord'
+        ]],
+        ['color', 'Цвет телевизора', 'text', [
+            'цвет передней панели',
+            'цвета телевидения',
+            'tv colour',
+            'tv color'
+        ]],
+        ['stand_color', 'Цвет подставки', 'text', [
+            'stand colour',
+            'stand color'
+        ]],
+        ['stand_type', 'Тип подставки', 'text', [
+            'дизайн стенда',
+            'stand design',
+            'stand type'
+        ]]
+    ];
+
+    const FIELD_MAP = new Map();
+    const FIELD_BY_ID = new Map();
+
+    for (const [id, title, type, aliases] of FIELD_DEFINITIONS) {
+        const field = { id, title, type, aliases };
+        FIELD_BY_ID.set(id, field);
+        for (const alias of [title, ...aliases]) {
+            FIELD_MAP.set(keyNorm(alias), field);
+        }
+    }
+
+    // Подтверждённые внутренние коды Philips (пополняется по JSON-выгрузкам).
+    const PHILIPS_CODES = Object.assign(Object.create(null), {
+        'TPV_TVP-IT4034274': 'picture_processor',
+        'TPV_TVP-IT4006781': 'hdmi_count'
+    });
+
+    function identifyField(name, code = '') {
+        if (code && Object.hasOwn(PHILIPS_CODES, code)) {
+            return FIELD_BY_ID.get(PHILIPS_CODES[code]) || null;
+        }
+        const n = keyNorm(name);
+        if (FIELD_MAP.has(n)) return FIELD_MAP.get(n);
+
+        const rules = [
+            [/габарит.*без подстав|размер.*без подстав/, 'dims_no_stand'],
+            [/габарит.*с подстав|размер.*с подстав/, 'dims_stand'],
+            [/габарит.*упаков|размер.*упаков/, 'dims_pack'],
+            [/вес.*без подстав/, 'weight'],
+            [/вес.*с подстав/, 'weight_stand'],
+            [/вес.*упаков/, 'weight_pack'],
+            [/количество.*hdmi/, 'hdmi_count'],
+            [/количество.*usb/, 'usb_count'],
+            [/формат.*воспроизведения видео/, 'video_formats'],
+            [/формат.*воспроизведения музыки/, 'music_formats'],
+            [/формат.*изображений/, 'image_formats'],
+            [/формат.*субтитр/, 'subtitle_formats'],
+            [/^версия.*ambilight/, 'ambilight_version'],
+            [/^функции.*ambilight/, 'ambilight'],
+            [/^диагональ.*(?:см|метрическ)/, 'diag_cm'],
+            [/^диагональ.*экрана/, 'diag']
+        ];
+
+        for (const [re, id] of rules) {
+            if (re.test(n)) return FIELD_BY_ID.get(id);
+        }
+        return null;
+    }
+
+    /* =========================================================
+       07. ПЕРЕВОД ЗНАЧЕНИЙ (BG / EN / UA -> RU)
+    ========================================================= */
+
+    const TRANSLATIONS = [
+        [/готовност за автоматично калибриране с calman и ръчно калибриране/gi, 'Готовность к автоматической калибровке с Calman и ручная калибровка'],
+        [/готовност за автоматично калибриране с calman/gi, 'Готовность к автоматической калибровке с Calman'],
+        [/ръчно калибриране/gi, 'Ручная калибровка'],
+        [/автоматично калибриране/gi, 'Автоматическая калибровка'],
+        [/вградена memc\s*\/\s*frc/gi, 'Встроенный MEMC / FRC'],
+        [/вграден memc\s*\/\s*frc/gi, 'Встроенный MEMC / FRC'],
+        [/built-in memc\s*\/\s*frc/gi, 'Встроенный MEMC / FRC'],
+        [/съвместим с hdr\s*10\s*\+/gi, 'Поддержка HDR10+'],
+        [/съвместим с/gi, 'Совместим с'],
+        [/съвместима с/gi, 'Совместима с'],
+        [/crystal clear/gi, 'Кристальная прозрачность'],
+        [/естествено/gi, 'Естественный'],
+        [/персонален/gi, 'Персональный'],
+        [/домашно кино/gi, 'Домашний кинотеатр'],
+        [/home cinema/gi, 'Домашний кинотеатр'],
+        [/natural motion/gi, 'Естественное движение'],
+        [/видео процесор/gi, 'Видеопроцессор'],
+        [/разделителна способност ultra/gi, 'Разрешение Ultra'],
+        [/анимация при стартиране на ambilight/gi, 'Анимация при запуске Ambilight'],
+        [/ambilight boot-up animation/gi, 'Анимация при запуске Ambilight'],
+        [/адаптиране към цвета на стената/gi, 'Адаптация к цвету стены'],
+        [/wall colou?r adaptive/gi, 'Адаптация к цвету стены'],
+        [/ambilight music/gi, 'Музыкальный режим Ambilight'],
+        [/адаптивен режим/gi, 'Адаптивный режим'],
+        [/режим за игри/gi, 'Игровой режим'],
+        [/game mode/gi, 'Игровой режим'],
+        [/режим за пестене на енергия/gi, 'Режим энергосбережения'],
+        [/енергоспестяване/gi, 'Энергосбережение'],
+        [/енергоспестяващ/gi, 'Энергосберегающий'],
+        [/нощен режим/gi, 'Ночной режим'],
+        [/night mode/gi, 'Ночной режим'],
+        [/ясен диалог/gi, 'Чёткий диалог'],
+        [/clear dialogue/gi, 'Чёткий диалог'],
+        [/усилване на басите/gi, 'Усиление басов'],
+        [/manual calibration/gi, 'Ручная калибровка'],
+        [/auto calibration/gi, 'Автоматическая калибровка'],
+        [/(\d+)[-\s]*sided ambilight/gi, '$1-сторонняя Ambilight'],
+        [/(\d+)[-\s]*странен ambilight/gi, '$1-сторонняя Ambilight'],
+        [/изходна мощност/gi, 'Выходная мощность'],
+        [/безжична връзка/gi, 'Беспроводное соединение'],
+        [/брой hdmi връзки/gi, 'Количество HDMI'],
+        [/брой usb портове/gi, 'Количество USB'],
+        [/блок за обработка на картината/gi, 'Процессор изображения'],
+        [/подобрение на картината/gi, 'Улучшение изображения'],
+        [/подобрение на звука/gi, 'Улучшение звука'],
+        [/основна скорост на обновяване/gi, 'Собственная частота обновления'],
+        [/разделителна способност на екрана/gi, 'Разрешение экрана'],
+        [/поддръжка на/gi, 'Поддержка'],
+        [/поддържа/gi, 'Поддерживает'],
+        [/вграден[ао]?/gi, 'Встроенный'],
+        [/включено/gi, 'Включено'],
+
+        [/^yes$/i, 'Да'],
+        [/^no$/i, 'Нет'],
+        [/^true$/i, 'Да'],
+        [/^false$/i, 'Нет'],
+        [/^да$/i, 'Да'],
+        [/^не$/i, 'Нет'],
+        [/^так$/i, 'Да'],
+        [/^ні$/i, 'Нет'],
+
+        [/\bblack\b/gi, 'Чёрный'],
+        [/\bwhite\b/gi, 'Белый'],
+        [/\bsilver\b/gi, 'Серебристый'],
+        [/\bgraphite\b/gi, 'Графит'],
+        [/\btitanium\b/gi, 'Титан'],
+        [/\bgrey\b|\bgray\b/gi, 'Серый'],
+        [/черен/gi, 'Чёрный'],
+        [/бял/gi, 'Белый'],
+        [/сребрист/gi, 'Серебристый'],
+
+        [/remote control/gi, 'Пульт ДУ'],
+        [/power cable/gi, 'Сетевой кабель'],
+        [/power cord/gi, 'Сетевой кабель'],
+        [/quick start guide/gi, 'Краткое руководство'],
+        [/table top stand/gi, 'Настольная подставка'],
+        [/user manual/gi, 'Руководство пользователя'],
+
+        [/\binches\b/gi, 'дюймов'],
+        [/\binch\b/gi, 'дюйм'],
+        [/\bmm\b/gi, 'мм'],
+        [/\bcm\b/gi, 'см'],
+        [/\bkg\b/gi, 'кг'],
+        [/\bHz\b/gi, 'Гц'],
+        [/\bWatt\b/gi, 'Вт']
+    ];
+
+    function translate(value) {
+        let result = clean(value);
+        for (const [re, replacement] of TRANSLATIONS) {
+            result = result.replace(re, replacement);
+        }
+        return result;
+    }
+
+    /* =========================================================
+       08. СЕТЕВЫЕ ЗАПРОСЫ И УПРАВЛЕНИЕ ЗАДАЧЕЙ
+    ========================================================= */
+
+    function createJob() {
+        const job = {
+            stopped: false,
+            reason: '',
+            handles: new Set(),
+            started: Date.now()
+        };
+        job.timer = setTimeout(() => {
+            stopJob(job, 'Превышено время поиска');
+        }, CONFIG.overallTimeout);
+        return job;
+    }
+
+    function stopJob(job, reason = 'Проверка остановлена') {
+        if (!job || job.stopped) return;
+        job.stopped = true;
+        job.reason = reason;
+        clearTimeout(job.timer);
+        for (const abort of [...job.handles]) {
+            try { abort(); } catch {}
+        }
+        job.handles.clear();
+        log('[STOP] ' + reason);
+    }
+
+    function checkJob(job) {
+        if (!job || job.stopped) {
+            throw new Error(job?.reason || 'Проверка остановлена');
+        }
+        if (Date.now() - job.started > CONFIG.overallTimeout) {
+            stopJob(job, 'Таймаут поиска');
+            throw new Error(job.reason);
+        }
+    }
+
+    function gmFetch(url, job, timeout = CONFIG.requestTimeout, headers = {}) {
+        checkJob(job);
+        return new Promise(resolve => {
+            let finished = false;
+            let request = null;
+            let timer = null;
+
+            const finish = result => {
+                if (finished) return;
+                finished = true;
+                clearTimeout(timer);
+                job.handles.delete(abort);
+                resolve(result);
+            };
+
+            const abort = () => {
+                try { request?.abort(); } catch {}
+                finish({ status: -2, text: '', url });
+            };
+
+            job.handles.add(abort);
+            timer = setTimeout(abort, timeout + 1000);
+
+            try {
+                request = GM_xmlhttpRequest({
+                    method: 'GET',
+                    url,
+                    timeout,
+                    anonymous: true,
+                    headers: {
+                        Accept: 'text/html,application/json,text/plain,*/*',
+                        'Accept-Language': 'ru,en;q=0.9',
+                        ...headers
+                    },
+                    onload: r => finish({
+                        status: r.status,
+                        text: r.responseText || '',
+                        url: r.finalUrl || url
+                    }),
+                    onerror: () => finish({ status: 0, text: '', url }),
+                    ontimeout: () => finish({ status: -1, text: '', url }),
+                    onabort: () => finish({ status: -2, text: '', url })
+                });
+            } catch (e) {
+                log('[HTTP ERROR] ' + e);
+                finish({ status: 0, text: '', url });
+            }
+        });
+    }
+
+    async function getOfficialPage(url, brand, job, reader = false) {
+        checkJob(job);
+        if (!isOfficialUrl(url, brand)) {
+            throw new Error('Неофициальный адрес: ' + url);
+        }
+        if (reader && !useReader) return null;
+
+        const requestUrl = reader ? 'https://r.jina.ai/' + url : url;
+        const headers = reader
+            ? { 'X-Return-Format': 'html', 'X-Timeout': '25' }
+            : {};
+
+        const response = await gmFetch(
+            requestUrl,
+            job,
+            reader ? CONFIG.readerTimeout : CONFIG.requestTimeout,
+            headers
+        );
+        checkJob(job);
+
+        log(
+            '[HTTP] via=' + (reader ? 'reader' : 'direct') +
+            ' status=' + response.status +
+            ' bytes=' + response.text.length +
+            ' requested=' + url +
+            ' final=' + response.url
+        );
+
+        if (response.status !== 200 || response.text.length < 300) return null;
+
+        if (!reader && !isOfficialUrl(response.url, brand)) {
+            log('[REJECT] Неофициальное перенаправление');
+            return null;
+        }
+
+        const doc = new DOMParser().parseFromString(response.text, 'text/html');
+        const title = clean(doc.title);
+
+        if (/404 not found|page not found|web\.pages\.notfound|страница не найдена/i.test(title)) {
+            log('[REJECT] Страница не найдена');
+            return null;
+        }
+
+        return {
+            html: response.text,
+            doc,
+            title,
+            requested: url,
+            url: reader ? url : response.url,
+            source: reader ? 'reader' : 'direct'
+        };
+    }
+
+    /* =========================================================
+       09. ПРОВЕРКА МОДЕЛИ НА ОФИЦИАЛЬНОЙ СТРАНИЦЕ
+    ========================================================= */
+
+    function resolveUrl(value, base) {
+        try {
+            return new URL(value, base).href;
+        } catch {
+            return '';
+        }
+    }
+
+    function modelTokens(value, brand) {
+        const re = MODEL_RE[brand];
+        if (!re) return [];
+        const global = new RegExp(re.source, 'gi');
+        return [...String(value || '').matchAll(global)]
+            .map(m => normalizeModel(brand, m[1]));
+    }
+
+    function compareModelIdentity(expected, actual, brand) {
+        expected = normalizeModel(brand, expected);
+        actual = normalizeModel(brand, actual);
+        if (expected === actual) return true;
+        if (brand !== 'philips') return false;
+        if (philipsBase(expected) !== philipsBase(actual)) return false;
+
+        const expectedSuffix = expected.match(/\/(\d{2})$/)?.[1];
+        const actualSuffix = actual.match(/\/(\d{2})$/)?.[1];
+        if (expectedSuffix && actualSuffix && expectedSuffix !== actualSuffix) {
+            return false;
+        }
+        return true;
+    }
+
+    function productJsonLd(doc) {
+        const products = [];
+        function walk(node, depth = 0) {
+            if (depth > 12 || !node) return;
+            if (Array.isArray(node)) {
+                node.forEach(x => walk(x, depth + 1));
+                return;
+            }
+            if (typeof node !== 'object') return;
+            const types = Array.isArray(node['@type']) ? node['@type'] : [node['@type']];
+            if (types.includes('Product')) products.push(node);
+            if (node['@graph']) walk(node['@graph'], depth + 1);
+            if (node.mainEntity) walk(node.mainEntity, depth + 1);
+        }
+        doc.querySelectorAll('script[type="application/ld+json"]').forEach(script => {
+            try { walk(JSON.parse(script.textContent)); } catch {}
+        });
+        return products;
+    }
+
+    function verifyModel(page, brand, model) {
+        const doc = page.doc;
+        const canonicalEl = doc.querySelector('link[rel="canonical"]');
+        const canonical = canonicalEl
+            ? resolveUrl(canonicalEl.getAttribute('href'), page.url)
+            : '';
+        const ogTitle = doc.querySelector('meta[property="og:title"]')?.getAttribute('content') || '';
+        const h1 = textOf(doc.querySelector('h1'));
+        const jsonProducts = productJsonLd(doc);
+
+        if (canonical && !isOfficialUrl(canonical, brand)) {
+            return { ok: false, why: 'Неофициальный canonical' };
+        }
+        if (brand === 'philips' && canonical && !/\/c-p\//i.test(new URL(canonical).pathname)) {
+            return { ok: false, why: 'Canonical ведёт не на товарную карточку' };
+        }
+
+        const strongSources = [
+            page.title,
+            h1,
+            ogTitle,
+            ...jsonProducts.flatMap(product => [
+                product.name,
+                product.sku,
+                product.mpn,
+                product.model
+            ])
+        ].filter(Boolean);
+
+        const found = unique(strongSources.flatMap(v => modelTokens(v, brand)));
+        const canonicalModels = canonical ? modelTokens(safeDecode(canonical), brand) : [];
+
+        const canonicalMatch = canonicalModels.some(m => compareModelIdentity(model, m, brand));
+        const strongMatch = found.some(m => compareModelIdentity(model, m, brand));
+
+        log(
+            '[MODEL VERIFY] expected=' + model +
+            ' title=' + page.title +
+            ' h1=' + h1 +
+            ' canonical=' + canonical +
+            ' found=' + found.join(', ')
+        );
+
+        if (canonicalModels.length && !canonicalMatch) {
+            return { ok: false, why: 'Canonical указывает на другую модель' };
+        }
+        if (found.length && !strongMatch) {
+            return { ok: false, why: 'На странице указана другая модель' };
+        }
+        if (!strongMatch && !canonicalMatch) {
+            return { ok: false, why: 'Модель не подтверждена содержимым страницы' };
+        }
+
+        if (brand === 'philips') {
+            const productUrl = canonical || page.url;
+            if (!/\/c-p\//i.test(new URL(productUrl).pathname)) {
+                return { ok: false, why: 'Вместо карточки открыт каталог' };
+            }
+
+            const expectedSuffix = model.match(/\/(\d{2})$/)?.[1];
+            const observed = [...found, ...canonicalModels]
+                .filter(m => philipsBase(m) === philipsBase(model));
+            const suffixes = unique(
+                observed.map(m => m.match(/\/(\d{2})$/)?.[1]).filter(Boolean)
+            );
+
+            if (expectedSuffix && suffixes.length && !suffixes.includes(expectedSuffix)) {
+                return { ok: false, why: 'Не совпадает региональная модификация' };
+            }
+
+            return {
+                ok: true,
+                url: productUrl,
+                observed,
+                regionConfirmed: !expectedSuffix || suffixes.includes(expectedSuffix)
+            };
+        }
+
+        return {
+            ok: true,
+            url: canonical || page.url,
+            observed: found,
+            regionConfirmed: true
+        };
+    }
+
+    /* =========================================================
+       10. ХРАНИЛИЩЕ ОФИЦИАЛЬНЫХ ХАРАКТЕРИСТИК
+    ========================================================= */
+
+    function createCollector() {
+        const fields = [];
+        const seen = new Set();
+
+        function add({
+            name,
+            value,
+            group = '',
+            code = '',
+            values = [],
+            unit = '',
+            source = 'DOM'
+        }) {
+            name = clean(name).replace(/:$/, '');
+            value = clean(value);
+            if (!name || !value) return;
+            if (name.length > 180 || value.length > 5000) return;
+            if (norm(name) === norm(value)) return;
+
+            const field = identifyField(name, code);
+            const identity = [field?.id || keyNorm(name), norm(value)].join('|');
+            if (seen.has(identity)) return;
+            seen.add(identity);
+
+            fields.push({
+                id: field?.id || '',
+                canonical: field?.title || name,
+                type: field?.type || 'text',
+                originalName: name,
+                value,
+                group: clean(group),
+                code: clean(code),
+                unit: clean(unit),
+                values,
+                source
+            });
+        }
+
+        return { fields, add };
+    }
+
+    /* =========================================================
+       11. ПАРСЕР NEXT.JS FLIGHT (PHILIPS)
+    ========================================================= */
+
+    function extractFlightPayloads(doc) {
+        const payloads = [];
+        const re = /(?:self\.)?__next_f\.push\(\s*\[\s*1\s*,\s*("(?:\\.|[^"\\])*")\s*\]\s*\)/g;
+
+        doc.querySelectorAll('script:not([src])').forEach(script => {
+            const content = script.textContent || '';
+            if (!content.includes('__next_f')) return;
+            re.lastIndex = 0;
+            let match;
+            while ((match = re.exec(content))) {
+                try {
+                    const decoded = JSON.parse(match[1]);
+                    if (typeof decoded === 'string') payloads.push(decoded);
+                } catch (e) {
+                    log('[FLIGHT CHUNK ERROR] ' + e);
+                }
+            }
+        });
+        return payloads;
+    }
+
+    function parseFlightRows(payloads) {
+        const rows = new Map();
+        const stream = payloads.join('');
+        let position = 0;
+        let failed = 0;
+        const encoder = new TextEncoder();
+        const decoder = new TextDecoder();
+
+        while (position < stream.length) {
+            const header = /^([0-9a-f]+):/i.exec(stream.slice(position, position + 32));
+            if (!header) {
+                const next = stream.indexOf('\n', position);
+                if (next < 0) break;
+                position = next + 1;
+                continue;
+            }
+
+            const id = header[1].toLowerCase();
+            position += header[0].length;
+
+            const special = /^([TAOoUSsLlGgMmV])([0-9a-f]+),/i.exec(
+                stream.slice(position, position + 32)
+            );
+            if (special && special[1] === 'T') {
+                const byteLength = parseInt(special[2], 16);
+                position += special[0].length;
+                if (!Number.isFinite(byteLength) || byteLength > 10000000) {
+                    failed++;
+                    break;
+                }
+                let end = position;
+                let bytes = 0;
+                while (end < stream.length && bytes < byteLength) {
+                    const cp = stream.codePointAt(end);
+                    const char = String.fromCodePoint(cp);
+                    bytes += encoder.encode(char).length;
+                    end += char.length;
+                }
+                if (bytes === byteLength) {
+                    rows.set(
+                        id,
+                        decoder.decode(encoder.encode(stream.slice(position, end)))
+                    );
+                } else {
+                    failed++;
+                }
+                position = end;
+                if (stream[position] === '\n') position++;
+                continue;
+            }
+
+            const newline = stream.indexOf('\n', position);
+            const end = newline < 0 ? stream.length : newline;
+            const raw = stream.slice(position, end).replace(/\r$/, '');
+            position = end + 1;
+
+            if (!raw) continue;
+            try {
+                rows.set(id, JSON.parse(raw));
+            } catch {
+                if (/^[\[{"]/.test(raw)) failed++;
+            }
+        }
+
+        log(
+            '[FLIGHT ROWS] chunks=' + payloads.length +
+            ' chars=' + stream.length +
+            ' parsed=' + rows.size +
+            ' failed=' + failed
+        );
+        return rows;
+    }
+
+    function createFlightResolver(rows) {
+        function resolve(value, depth = 0, chain = new Set()) {
+            if (depth > 25 || typeof value !== 'string' || !value.startsWith('$')) {
+                return value;
+            }
+            if (value.startsWith('$$')) return value.slice(1);
+
+            const match = /^\$(?:L|@)?([0-9a-f]+)(?::(.+))?$/i.exec(value);
+            if (!match) return value;
+
+            const id = match[1].toLowerCase();
+            if (!rows.has(id) || chain.has(value)) return value;
+
+            const nextChain = new Set(chain);
+            nextChain.add(value);
+            let result = rows.get(id);
+
+            if (match[2]) {
+                for (const part of match[2].split(':')) {
+                    result = resolve(result, depth + 1, nextChain);
+                    if (result == null) return undefined;
+                    if (part === 'props' && Array.isArray(result) && result[0] === '$') {
+                        result = result[3];
+                    } else if (typeof result === 'object' && Object.hasOwn(result, part)) {
+                        result = result[part];
+                    } else {
+                        return undefined;
+                    }
+                }
+            }
+            return resolve(result, depth + 1, nextChain);
+        }
+
+        function array(value) {
+            const resolved = resolve(value);
+            return Array.isArray(resolved) ? resolved.map(v => resolve(v)) : [];
+        }
+
+        function scalar(value) {
+            const resolved = resolve(value);
+            if (resolved == null || typeof resolved === 'object') return '';
+            if (
+                typeof resolved === 'string' &&
+                /^\$(?:L|@)?[0-9a-f]+(?::.*)?$/i.test(resolved)
+            ) {
+                return '';
+            }
+            return clean(resolved);
+        }
+
+        return { resolve, array, scalar };
+    }
+
+    function findFlightSpecBlocks(rows, resolver) {
+        const found = [];
+        const seen = new WeakSet();
+        let visited = 0;
+
+        function walk(node, depth = 0) {
+            if (depth > 40 || visited > 180000 || node == null) return;
+            node = resolver.resolve(node);
+            if (!node || typeof node !== 'object') return;
+            if (seen.has(node)) return;
+            seen.add(node);
+            visited++;
+
+            if (!Array.isArray(node)) {
+                const chapters = resolver.array(node.csChapter);
+                if (chapters.length) {
+                    let itemCount = 0;
+                    for (const chapter of chapters) {
+                        if (!chapter) continue;
+                        itemCount += resolver.array(chapter.csItem).length;
+                    }
+                    if (itemCount > 0) found.push({ node, chapters, itemCount });
+                }
+            }
+
+            for (const value of Object.values(node)) {
+                walk(value, depth + 1);
+            }
+        }
+
+        for (const row of rows.values()) walk(row);
+        found.sort((a, b) => b.itemCount - a.itemCount);
+
+        log(
+            '[FLIGHT SPEC BLOCKS] found=' + found.length +
+            ' visited=' + visited +
+            ' sizes=' + found.map(x => x.itemCount).join(',')
+        );
+        return found;
+    }
+
+    function addUnit(value, unit) {
+        value = clean(value);
+        unit = clean(unit);
+        if (!unit || /^(none|null|string|undefined|n\/a)$/i.test(unit)) return value;
+        if (norm(value).endsWith(norm(unit))) return value;
+        return value + ' ' + unit;
+    }
+
+    function parsePhilipsFlight(doc, collector, expectedModel) {
+        const payloads = extractFlightPayloads(doc);
+        const rows = parseFlightRows(payloads);
+        if (!rows.size) {
+            log('[FLIGHT] No readable rows');
+            return;
+        }
+
+        const resolver = createFlightResolver(rows);
+        const blocks = findFlightSpecBlocks(rows, resolver);
+        if (!blocks.length) {
+            log('[FLIGHT] Блоки csChapter не найдены');
+            return;
+        }
+
+        const signatures = new Map();
+        for (const block of blocks) {
+            const sample = block.chapters.map(ch =>
+                resolver.array(ch?.csItem).map(item => ({
+                    name: resolver.scalar(item?.csItemName),
+                    values: resolver.array(item?.csValue)
+                        .map(v => resolver.scalar(v?.csValueName ?? v))
+                }))
+            );
+            const signature = JSON.stringify(sample);
+            if (!signatures.has(signature)) signatures.set(signature, block);
+        }
+
+        const distinct = [...signatures.values()];
+        let selected = distinct[0];
+
+        if (distinct.length > 1) {
+            const explicit = distinct.filter(block => {
+                const node = block.node;
+                const codes = [
+                    node.model,
+                    node.productCode,
+                    node.productId,
+                    node.ctn,
+                    node.sku
+                ].map(v => resolver.scalar(v));
+                return codes.some(v =>
+                    modelTokens(v, 'philips').some(m =>
+                        compareModelIdentity(expectedModel, m, 'philips')
+                    )
+                );
+            });
+            if (explicit.length === 1) {
+                selected = explicit[0];
+            } else {
+                log('[FLIGHT AMBIGUOUS] Найдено несколько разных блоков спецификаций.');
+                return;
+            }
+        }
+
+        let added = 0;
+        let unmapped = 0;
+        const rawItems = [];
+
+        for (const chapter of selected.chapters) {
+            if (!chapter) continue;
+            const chapterName = resolver.scalar(chapter.csChapterName);
+            const items = resolver.array(chapter.csItem);
+
+            for (const item of items) {
+                if (!item || typeof item !== 'object') continue;
+                const name = resolver.scalar(item.csItemName);
+                const code = resolver.scalar(item.csItemCode);
+                const unitObj = resolver.resolve(item.unitOfMeasure);
+                const unit = resolver.scalar(unitObj?.unitOfMeasureSymbol);
+
+                const values = resolver.array(item.csValue)
+                    .map(v => {
+                        if (v && typeof v === 'object') {
+                            return {
+                                name: resolver.scalar(
+                                    v.csValueName ?? v.value ?? v.displayValue
+                                ),
+                                code: resolver.scalar(v.csValueCode),
+                                rank: resolver.scalar(v.csValueRank)
+                            };
+                        }
+                        return { name: resolver.scalar(v), code: '', rank: '' };
+                    })
+                    .filter(v => v.name);
+
+                let value = values.map(v => addUnit(v.name, unit)).join('; ');
+                if (!value) {
+                    value = addUnit(
+                        resolver.scalar(
+                            item.value ?? item.csItemValue ?? item.displayValue
+                        ),
+                        unit
+                    );
+                }
+                if (!name || !value) continue;
+
+                const before = collector.fields.length;
+                collector.add({
+                    name,
+                    value,
+                    group: chapterName,
+                    code,
+                    values,
+                    unit,
+                    source: 'Next.js Flight'
+                });
+                if (collector.fields.length > before) added++;
+                if (!identifyField(name, code)) unmapped++;
+
+                rawItems.push({ chapter: chapterName, name, code, unit, values });
+            }
+        }
+
+        log(
+            '[FLIGHT SPEC EXTRACT] chapters=' + selected.chapters.length +
+            ' added=' + added +
+            ' unmapped=' + unmapped
+        );
+
+        for (let i = 0; i < rawItems.length; i += 12) {
+            log('[FLIGHT SPEC ITEMS ' + i + '] ' + JSON.stringify(rawItems.slice(i, i + 12)));
+        }
+
+        const unknown = rawItems.filter(item => !identifyField(item.name, item.code));
+        log(
+            '[FLIGHT UNMAPPED] ' +
+            unknown.map(item => item.name + ' [' + item.code + ']').join(' | ')
+        );
+    }
+
+    /* =========================================================
+       12. DOM-ПАРСЕРЫ
+    ========================================================= */
+
+    function parsePhilipsDOM(doc, collector) {
+        doc.querySelectorAll('p[data-testid^="specification-section-item"]').forEach(label => {
+            const valueEl = label.nextElementSibling;
+            if (!valueEl) return;
+            const group = label.closest('[data-testid^="specification-section-"]');
+            collector.add({
+                name: textOf(label),
+                value: textOf(valueEl, true),
+                group: textOf(group?.querySelector('h2,h3,h4')),
+                source: 'Philips DOM'
+            });
+        });
+
+        doc.querySelectorAll(
+            '[data-testid^="specification-section-"],[class*="technical-spec"]'
+        ).forEach(section => {
+            section.querySelectorAll('dt').forEach(dt => {
+                const dd = dt.nextElementSibling;
+                if (!dd || dd.tagName !== 'DD') return;
+                collector.add({
+                    name: textOf(dt),
+                    value: textOf(dd, true),
+                    source: 'Philips DL'
+                });
+            });
+            section.querySelectorAll('tr').forEach(tr => {
+                const cells = [...tr.querySelectorAll('th,td')];
+                if (cells.length < 2) return;
+                collector.add({
+                    name: textOf(cells[0]),
+                    value: cells.slice(1).map(c => textOf(c, true)).filter(Boolean).join('; '),
+                    source: 'Philips table'
+                });
+            });
+        });
+
+        doc.querySelectorAll('table tr').forEach(tr => {
+            const cells = [...tr.querySelectorAll('th,td')];
+            if (cells.length < 2) return;
+            const name = textOf(cells[0]);
+            if (!identifyField(name)) return;
+            collector.add({
+                name,
+                value: cells.slice(1).map(c => textOf(c, true)).join('; '),
+                source: 'Philips table fallback'
+            });
+        });
+
+        doc.querySelectorAll('dt').forEach(dt => {
+            const dd = dt.nextElementSibling;
+            if (!dd || dd.tagName !== 'DD') return;
+            const name = textOf(dt);
+            if (!identifyField(name)) return;
+            collector.add({
+                name,
+                value: textOf(dd, true),
+                source: 'Philips DL fallback'
+            });
+        });
+    }
+
+    function parseSamsungDOM(doc, collector) {
+        doc.querySelectorAll('.pdd32-product-spec__content-item').forEach(item => {
+            const name = textOf(item.querySelector('.pdd32-product-spec__content-item-title'));
+            const value = [...item.querySelectorAll('.pdd32-product-spec__content-item-desc')]
+                .map(el => textOf(el, true))
+                .filter(Boolean)
+                .join('; ');
+            collector.add({ name, value, source: 'Samsung DOM' });
+        });
+        doc.querySelectorAll('li[class*="pdd43-master-compare__feature-item"]').forEach(item => {
+            collector.add({
+                name: textOf(item.querySelector('[class*="feature-title-text"]')),
+                value: textOf(item.querySelector('[class*="feature-value"]'), true),
+                source: 'Samsung DOM'
+            });
+        });
+    }
+
+    function parseLGDOM(doc, collector) {
+        doc.querySelectorAll(
+            '.tech-spacs dl,.tech-specs dl,[class*="specification"] dl'
+        ).forEach(dl => {
+            for (const dt of dl.querySelectorAll('dt')) {
+                const dd = dt.nextElementSibling;
+                if (!dd || dd.tagName !== 'DD') continue;
+                collector.add({
+                    name: textOf(dt),
+                    value: textOf(dd, true),
+                    source: 'LG DOM'
+                });
+            }
+        });
+    }
+
+    function parseTCLDOM(doc, collector) {
+        doc.querySelectorAll('.feature-item,[class*="spec"] [class*="item"]').forEach(item => {
+            const name = item.querySelector('.feature-item-name,[class*="name"],dt');
+            const value = item.querySelector('.feature-item-value,[class*="value"],dd');
+            if (!name || !value) return;
+            collector.add({
+                name: textOf(name),
+                value: textOf(value, true),
+                source: 'TCL DOM'
+            });
+        });
+    }
+
+    function parseAdditionalProperties(doc, collector, brand, model) {
+        for (const product of productJsonLd(doc)) {
+            const identity = [product.name, product.sku, product.model, product.mpn].join(' ');
+            const models = modelTokens(identity, brand);
+            if (!models.some(m => compareModelIdentity(model, m, brand))) continue;
+
+            const props = Array.isArray(product.additionalProperty)
+                ? product.additionalProperty
+                : [];
+            for (const prop of props) {
+                if (!prop?.name || prop.value == null || typeof prop.value === 'object') continue;
+                collector.add({
+                    name: prop.name,
+                    value: addUnit(String(prop.value), prop.unitText || ''),
+                    source: 'JSON-LD'
+                });
+            }
+        }
+    }
+
+    function extractOfficialFields(page, brand, model) {
+        const collector = createCollector();
+
+        if (brand === 'philips') {
+            try {
+                parsePhilipsFlight(page.doc, collector, model);
+            } catch (e) {
+                log('[FLIGHT ERROR] ' + String(e.stack || e));
+            }
+            parsePhilipsDOM(page.doc, collector);
+        } else if (brand === 'samsung') {
+            parseSamsungDOM(page.doc, collector);
+        } else if (brand === 'lg') {
+            parseLGDOM(page.doc, collector);
+        } else if (brand === 'tcl') {
+            parseTCLDOM(page.doc, collector);
+        }
+
+        parseAdditionalProperties(page.doc, collector, brand, model);
+
+        const fields = collector.fields;
+        const recognized = fields.filter(f => f.id);
+
+        log(
+            '[PARSE FINAL] total=' + fields.length +
+            ' recognized=' + recognized.length +
+            ' unknown=' + (fields.length - recognized.length)
+        );
+        log('[PARSE NAMES] ' + fields.map(f => f.originalName).join(' | '));
+        return fields;
+    }
+
+    /* =========================================================
+       13. ПОИСК ОФИЦИАЛЬНЫХ КАРТОЧЕК И ВТОРОГО ИСТОЧНИКА
+    ========================================================= */
+
+    function philipsSlugs(model) {
+        const m = normalizeModel('philips', model);
+        const base = philipsBase(m);
+        if (/\/\d{2}$/.test(m)) return [m.replace('/', '_')];
+        return [base + '_12', base];
+    }
+
+    function philipsCandidates(model) {
+        const list = [];
+        const base = philipsBase(model);
+        const region = model.match(/\/(\d{2})$/)?.[1];
+
+        if (base === '75MLED810' && (!region || region === '12')) {
+            list.push(
+                'https://www.philips.bg/c-p/75MLED810_12/qd-miniled-4k-tv',
+                'https://acc.philips.ua/ru/c-p/75MLED810_12/qd-miniled-4k-tv',
+                'https://acc.philips.ie/c-p/75MLED810_12/qd-miniled-4k-tv',
+                'https://www.philips.ie/c-p/75MLED810_12/qd-miniled-4k-tv',
+                'https://www.philips.co.uk/c-p/75MLED810_12/-'
+            );
+        }
+        if (base === '55OLED910' && (!region || region === '12')) {
+            list.push(
+                'https://www.philips.co.uk/c-p/55OLED910_12/oled-4k-ambilight-tv'
+            );
+        }
+
+        for (const slug of philipsSlugs(model)) {
+            list.push(
+                `https://www.philips.co.uk/c-p/${slug}/`,
+                `https://www.philips.bg/c-p/${slug}/`,
+                `https://www.philips.ie/c-p/${slug}/`,
+                `https://www.philips.com/c-p/${slug}/`,
+                `https://www.philips.ua/ru/c-p/${slug}/`
+            );
+        }
+        return unique(list);
+    }
+
+    function otherCandidates(brand, model) {
+        const m = model.toLowerCase();
+        if (brand === 'lg') {
+            return [
+                `https://www.lg.com/ru/televisions/lg-${m}`,
+                `https://www.lg.com/ru/tvs/lg-${m}`,
+                `https://www.lg.com/ru/business/hotel-tv/lg-${m}`
+            ];
+        }
+        if (brand === 'tcl') {
+            const family = m.replace(/^\d{2,3}/, '');
+            return [
+                `https://www.tcl.com/ru/ru/tvs/${m}`,
+                `https://www.tcl.com/ru/ru/tvs/${family}`
+            ];
+        }
+        if (brand === 'samsung') {
+            const parts = m.match(/^(qe|ue|gu|tq|gq|ua|ls|qn)(\d{2,3})(.+)$/);
+            if (!parts) return [];
+            const size = parts[2];
+            const family = parts[3].slice(0, 4);
+            return ['qled-tv', 'neo-qled', 'oled-tv', 'crystal-uhd'].map(
+                category => `https://www.samsung.com/ru/tvs/${category}/${family}-${size}-inch-${m}/`
+            );
+        }
+        return [];
+    }
+
+    function searchUrls(brand, model) {
+        const q = encodeURIComponent(model);
+        if (brand === 'philips') {
+            return [
+                `https://www.philips.co.uk/c-w/search?q=${q}`,
+                `https://www.philips.co.uk/search?q=${q}`,
+                `https://www.philips.bg/c-w/search?q=${q}`
+            ];
+        }
+        if (brand === 'samsung') return [`https://www.samsung.com/ru/search/?searchvalue=${q}`];
+        if (brand === 'lg') return [`https://www.lg.com/ru/search?search=${q}`];
+        if (brand === 'tcl') return [`https://www.tcl.com/ru/ru/search?query=${q}`];
+        return [];
+    }
+
+    function extractProductLinks(page, brand, model) {
+        const result = new Set();
+        for (const a of page.doc.querySelectorAll('a[href]')) {
+            const href = resolveUrl(a.getAttribute('href'), page.url);
+            if (!isOfficialUrl(href, brand)) continue;
+            const pathname = new URL(href).pathname;
+            if (brand === 'philips' && !/\/c-p\//i.test(pathname)) continue;
+            const models = modelTokens(safeDecode(pathname) + ' ' + textOf(a), brand);
+            if (models.some(m => compareModelIdentity(model, m, brand))) {
+                result.add(href);
+            }
+        }
+        return [...result];
+    }
+
+    function refreshFieldDefs(fields) {
+        return (fields || []).map(field => {
+            const def = identifyField(field.originalName, field.code);
+            return {
+                ...field,
+                id: def?.id || field.id || '',
+                canonical: def?.title || field.canonical || field.originalName,
+                type: def?.type || field.type || 'text'
+            };
+        });
+    }
+
+    async function loadSecondaryPhilips(primary, model, job, step) {
+        if (!primary?.ok || job.stopped) return primary;
+
+        const secondaryKey = 'off:secondary:' + model + ':' + primary.url;
+        const cached = cacheGet(secondaryKey);
+        if (cached?.fields?.length) {
+            primary.secondary = {
+                ...cached,
+                fields: refreshFieldDefs(cached.fields)
+            };
+            log('[SECONDARY CACHE] ' + cached.url);
+            return primary;
+        }
+
+        if (Date.now() - job.started > CONFIG.overallTimeout - 25000) {
+            log('[SECONDARY] Пропущено из-за лимита времени');
+            return primary;
+        }
+
+        const mainHost = normalizeHost(new URL(primary.url).hostname);
+        const expectedRegion = model.match(/\/(\d{2})$/)?.[1];
+        const primaryRegions = unique([
+            ...(primary.observed || []).map(m => m.match(/\/(\d{2})$/)?.[1]),
+            safeDecode(primary.url).match(/_(\d{2})(?:\/|$)/)?.[1]
+        ].filter(Boolean));
+
+        const candidates = philipsCandidates(model).filter(url => {
+            try {
+                const host = normalizeHost(new URL(url).hostname);
+                return host !== mainHost && url !== primary.url;
+            } catch {
+                return false;
+            }
+        });
+
+        const started = Date.now();
+        for (const url of candidates.slice(0, 2)) {
+            if (job.stopped) break;
+            if (Date.now() - started > 19000) break;
+            if (Date.now() - job.started > CONFIG.overallTimeout - 19000) break;
+
+            try {
+                step?.('Уточняю характеристики на втором официальном сайте Philips…');
+                const page = await getOfficialPage(url, 'philips', job, false);
+                if (!page) continue;
+
+                const verified = verifyModel(page, 'philips', model);
+                if (!verified.ok) continue;
+
+                const secondaryHost = normalizeHost(new URL(verified.url).hostname);
+                if (secondaryHost === mainHost || verified.url === primary.url) continue;
+
+                const secondaryRegions = unique([
+                    ...(verified.observed || []).map(m => m.match(/\/(\d{2})$/)?.[1]),
+                    safeDecode(verified.url).match(/_(\d{2})(?:\/|$)/)?.[1]
+                ].filter(Boolean));
+
+                const region = expectedRegion ||
+                    (primaryRegions.length === 1 ? primaryRegions[0] : '');
+
+                if (
+                    !region ||
+                    !primaryRegions.includes(region) ||
+                    !secondaryRegions.includes(region)
+                ) {
+                    log('[SECONDARY REJECT] Региональная версия не подтверждена');
+                    continue;
+                }
+
+                const fields = extractOfficialFields(page, 'philips', model);
+                if (fields.filter(f => f.id).length < 4) continue;
+
+                primary.secondary = {
+                    url: verified.url,
+                    fields,
+                    region,
+                    source: page.source
+                };
+                cacheSet(secondaryKey, primary.secondary);
+                log('[SECONDARY FOUND] ' + verified.url + ' fields=' + fields.length);
+                break;
+            } catch (e) {
+                log('[SECONDARY ERROR] ' + String(e.message || e));
+            }
+        }
+        return primary;
+    }
+
+    async function loadOfficial(brand, model, manualUrl, job, step) {
+        if (!brand || !BRANDS[brand]) {
+            return { ok: false, why: 'Бренд не определён' };
+        }
+        if (!model) {
+            return { ok: false, why: 'Модель не определена' };
+        }
+
+        const key = 'off:' + brand + ':' + model + ':' + (manualUrl || 'auto');
+        const cached = cacheGet(key);
+
+        if (
+            cached?.ok &&
+            isOfficialUrl(cached.url, brand) &&
+            cached.model === model &&
+            Array.isArray(cached.fields) &&
+            cached.fields.length
+        ) {
+            log('[CACHE HIT] model=' + model + ' fields=' + cached.fields.length);
+            const result = {
+                ...cached,
+                fields: refreshFieldDefs(cached.fields),
+                cacheHit: true
+            };
+            return brand === 'philips'
+                ? loadSecondaryPhilips(result, model, job, step)
+                : result;
+        }
+
+        if (manualUrl && !isOfficialUrl(manualUrl, brand)) {
+            return { ok: false, why: 'Ссылка не относится к официальному сайту бренда' };
+        }
+
+        const cachedUrl = cacheGet('url:' + brand + ':' + model);
+        const candidates = manualUrl
+            ? [manualUrl]
+            : unique([
+                ...(cachedUrl && isOfficialUrl(cachedUrl, brand) ? [cachedUrl] : []),
+                ...(brand === 'philips'
+                    ? philipsCandidates(model)
+                    : otherCandidates(brand, model))
+            ]).slice(0, CONFIG.maxCandidates);
+
+        let lastReason = 'Карточка не найдена';
+        let best = null;
+        const tried = new Set();
+
+        async function tryUrl(url, reader = false) {
+            checkJob(job);
+            const identity = url + ':' + reader;
+            if (tried.has(identity)) return null;
+            tried.add(identity);
+
+            step?.(
+                (reader ? 'Reader: ' : 'Проверяю: ') +
+                url.replace(/^https:\/\//, '').slice(0, 95)
+            );
+
+            const page = await getOfficialPage(url, brand, job, reader);
+            if (!page) {
+                lastReason = 'Официальная страница не загрузилась';
+                return null;
+            }
+
+            const verified = verifyModel(page, brand, model);
+            if (!verified.ok) {
+                lastReason = verified.why;
+                log('[MODEL REJECT] ' + verified.why);
+                return null;
+            }
+
+            const fields = extractOfficialFields(page, brand, model);
+            const recognized = fields.filter(f => f.id).length;
+            const technical = brand === 'philips' ? recognized : fields.length;
+            const min = brand === 'philips'
+                ? CONFIG.minPhilipsFields
+                : CONFIG.minOtherFields;
+
+            if (technical < min) {
+                lastReason = 'Недостаточно распознанных характеристик: ' + technical;
+                return null;
+            }
+
+            return {
+                ok: true,
+                brand,
+                model,
+                url: verified.url,
+                source: page.source,
+                fields,
+                recognized,
+                regionConfirmed: verified.regionConfirmed,
+                observed: verified.observed,
+                cacheHit: false,
+                loadedAt: new Date().toISOString()
+            };
+        }
+
+        function accept(result) {
+            if (!result) return;
+            if (!best || result.recognized > best.recognized) best = result;
+        }
+
+        for (const url of candidates) {
+            checkJob(job);
+            const result = await tryUrl(url);
+            accept(result);
+            if (result && (result.recognized >= 20 || brand !== 'philips')) break;
+            if (manualUrl && result) break;
+        }
+
+        if (!best && !manualUrl) {
+            for (const url of searchUrls(brand, model)) {
+                checkJob(job);
+                step?.('Официальный поиск: ' + model);
+                const page = await getOfficialPage(url, brand, job);
+                if (!page) continue;
+
+                const links = extractProductLinks(page, brand, model);
+                log('[SEARCH RESULTS] ' + links.length + ' links');
+                for (const link of links.slice(0, 5)) {
+                    accept(await tryUrl(link));
+                    if (best) break;
+                }
+                if (best) break;
+            }
+        }
+
+        if (useReader && (!best || best.recognized < 12)) {
+            const readerCandidates = best ? [best.url] : candidates.slice(0, 2);
+            for (const url of readerCandidates) {
+                checkJob(job);
+                accept(await tryUrl(url, true));
+                if (best?.recognized >= 20) break;
+            }
+        }
+
+        if (!best) {
+            return {
+                ok: false,
+                brand,
+                model,
+                url: manualUrl || '',
+                why: lastReason + '. Попробуйте указать точную официальную ссылку вручную.'
+            };
+        }
+
+        checkJob(job);
+        cacheSet(key, best);
+        cacheSet('url:' + brand + ':' + model, best.url);
+
+        log(
+            '[LOAD RESULT] fields=' + best.fields.length +
+            ' recognized=' + best.recognized +
+            ' source=' + best.source +
+            ' url=' + best.url
+        );
+
+        return brand === 'philips'
+            ? loadSecondaryPhilips(best, model, job, step)
+            : best;
+    }
+
+    /* =========================================================
+       14. НОРМАЛИЗАЦИЯ ЗНАЧЕНИЙ И СЕМАНТИЧЕСКИЕ СИНОНИМЫ
+    ========================================================= */
+
+    function featureBoolean(value) {
+        const n = norm(value);
+        if (
+            /^(да|есть|yes|true|так|поддерживается|поддерживает|включено|встроен|встроена|встроено|имеется|присутствует|в наличии|доступно|доступен|предусмотрено|available|supported|included|\+|●)$/.test(n)
+        ) {
+            return true;
+        }
+        if (
+            /^(нет|no|false|не|ні|не поддерживается|отсутствует|отсутствуют|не имеется|не предусмотрено|недоступно|not supported|not available)$/.test(n)
+        ) {
+            return false;
+        }
+        return null;
+    }
+
+    function portCount(value) {
+        const n = norm(value);
+        const m = n.match(
+            /^(\d{1,2})(?:\s*(?:шт\.?|порта?|портов|ports?|входа?|разъема?|разъемов|x))?(?:\s*\([^)]*\))?$/
+        );
+        return m ? Number(m[1]) : null;
+    }
+
+    function numericValue(value, type) {
+        let s = norm(value).replace(/(\d),(\d)/g, '$1.$2');
+        let x = firstNum(s);
+        if (x == null) return null;
+
+        if (type === 'power') {
+            if (/квт.?ч|kwh|kw.?h|1000\s*h/.test(s)) return null;
+            if (/(?:квт|kw)(?![a-zа-я])/.test(s)) x *= 1000;
+            else if (/(?:мвт|mw)(?![a-zа-я])/.test(s)) x /= 1000;
+            else if (!/(?:вт|watt|w)(?![a-zа-я])/.test(s) && !/^\d+(?:\.\d+)?$/.test(s)) return null;
+            return x;
+        }
+        if (type === 'length') {
+            if (/(?:мм|mm)(?![a-zа-я])/.test(s)) return x;
+            if (/(?:см|cm)(?![a-zа-я])/.test(s)) return x * 10;
+            if (/(?:^|\s)(?:м|m)(?:\s|$)/.test(s)) return x * 1000;
+            return null;
+        }
+        if (type === 'weight') {
+            if (/(?:кг|kg)(?![a-zа-я])/.test(s)) return x;
+            if (/(?:^|\s)(?:г|g)(?:\s|$)/.test(s)) return x / 1000;
+            return null;
+        }
+        if (type === 'memory') {
+            if (/тб|tb/.test(s)) return x * 1024;
+            if (/мб|mb/.test(s)) return x / 1024;
+            if (/гб|gb/.test(s)) return x;
+            return null;
+        }
+        if (type === 'hz') return nums(s).length === 1 ? x : null;
+        if (type === 'count') return portCount(s);
+        return nums(s).length === 1 ? x : null;
+    }
+
+    function dimensions(value, needed = 3) {
+        const s = norm(value)
+            .replace(/(\d),(\d)/g, '$1.$2')
+            .replace(/[х×]/g, 'x');
+        const values = nums(s);
+        if (values.length !== needed) return null;
+
+        const units = [...s.matchAll(/мм|mm|см|cm|(?:^|\s)(?:м|m)(?=\s|$)/gi)]
+            .map(m => clean(m[0]));
+
+        let multiplier;
+        if (needed === 2 && !units.length) {
+            multiplier = 1;
+        } else if (!units.length) {
+            return null;
+        } else {
+            const factors = units.map(u => {
+                if (/^(мм|mm)$/i.test(u)) return 1;
+                if (/^(см|cm)$/i.test(u)) return 10;
+                if (/^(м|m)$/i.test(u)) return 1000;
+                return null;
+            });
+            if (factors.length === needed) return values.map((v, i) => v * factors[i]);
+            if (new Set(factors).size !== 1) return null;
+            multiplier = factors[0];
+        }
+        return values.map(v => v * multiplier);
+    }
+
+    function diagInches(value, fieldId = '') {
+        const s = norm(value);
+        const cm = s.match(/(\d+(?:[.,]\d+)?)\s*(?:см|cm)/);
+        const inch = String(value).match(/(\d+(?:[.,]\d+)?)\s*(?:"|″|inch|дюйм|инч)/i);
+        if (inch) return Number(inch[1].replace(',', '.'));
+        if (cm) return Number(cm[1].replace(',', '.')) / 2.54;
+        const values = nums(s);
+        if (values.length !== 1) return null;
+        return fieldId === 'diag_cm' ? values[0] / 2.54 : values[0];
+    }
+
+    function parseResolution(value) {
+        const s = norm(value).replace(/[х×]/g, 'x').replace(/\s+/g, '');
+        const m = s.match(/(\d{3,5})x(\d{3,5})/);
+        if (m) return [Number(m[1]), Number(m[2])];
+        if (/^(?:8k|8kuhd)$/.test(s)) return [7680, 4320];
+        if (/^(?:4k|4kuhd|uhd|ultrahd)$/.test(s)) return [3840, 2160];
+        if (/^(?:fullhd|fhd)$/.test(s)) return [1920, 1080];
+        return null;
+    }
+
+    function normalizePanel(value) {
+        const s = norm(value);
+        if (/qd[-\s]?oled/.test(s)) return 'qd-oled';
+        if (/oled/.test(s)) return 'oled';
+        if (/mini[-\s]?led|mled/.test(s)) return 'mini-led';
+        if (/qled|quantum dot/.test(s)) return 'qled';
+        if (/micro[-\s]?led/.test(s)) return 'micro-led';
+        if (/\bled\b/.test(s)) return 'led';
+        if (/\blcd\b/.test(s)) return 'lcd';
+        return '';
+    }
+
+    function normalizeOS(value) {
+        const s = norm(value);
+        if (/google\s*tv/.test(s)) return 'google-tv';
+        if (/android\s*tv/.test(s)) return 'android-tv';
+        if (/titan\s*os|титан ос/.test(s)) return 'titan-os';
+        if (/web\s*os/.test(s)) return 'webos';
+        if (/tizen/.test(s)) return 'tizen';
+        if (/saphi/.test(s)) return 'saphi';
+        return '';
+    }
+
+    function normalizeProcessor(value) {
+        return norm(translate(value))
+            .replace(/видеопроцессор/g, '')
+            .replace(/видео процессор/g, '')
+            .replace(/процессор изображения/g, '')
+            .replace(/процессор/g, '')
+            .replace(/picture engine/g, 'picture')
+            .replace(/picture processor/g, 'picture')
+            .replace(/\bengine\b/g, '')
+            .replace(/\bprocessor\b/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function ambilightSides(value) {
+        const s = norm(value);
+        const m = s.match(/([234])\s*[- ]?\s*(?:сторон|стран|sided|side)/i);
+        if (m) return Number(m[1]);
+        if (/трехсторон|трёхсторон|three[- ]sided/i.test(s)) return 3;
+        if (/четырехсторон|four[- ]sided/i.test(s)) return 4;
+        return null;
+    }
+
+    const SEMANTIC_ITEMS = [
+        ['hdr10plus', /^(?:поддержка |совместим(?:а)? с |compatible with |supports? )?hdr\s*10\s*(?:\+|plus)$/i],
+        ['hdr10', /^(?:поддержка |совместим(?:а)? с |compatible with |supports? )?hdr\s*10$/i],
+        ['dolbyvisioniq', /^(?:поддержка )?dolby\s*vision\s*iq$/i],
+        ['dolbyvision', /^(?:поддержка )?dolby\s*vision$/i],
+        ['dolbyatmos', /^(?:поддержка )?dolby\s*atmos$/i],
+        ['hlg', /^(?:поддержка )?(?:hlg|hybrid log gamma)$/i],
+        ['memcfrc', /^(?:встроенн(?:ый|ая|ое) |built[- ]in )?memc\s*[\/+]\s*frc$/i],
+        ['crystalclear', /^(?:кристальная прозрачность|crystal clear)$/i],
+        ['natural', /^(?:естественн(?:ый|ое)|естествено|natural)$/i],
+        ['personal', /^(?:персональный|персонален|personal)$/i],
+        ['monitor', /^(?:режим )?(?:монитор|monitor)$/i],
+        ['eco', /^(?:режим )?(?:eco|эко|еко)$/i],
+        ['homecinema', /^(?:домашний кинотеатр|домашно кино|home cinema)$/i],
+        ['manualcalibration', /^(?:ручная калибровка|manual calibration|ръчно калибриране)$/i],
+        ['microdimmingpro', /^(?:micro dimming pro|микрозатемнение pro|микро затемнение pro)$/i],
+        ['microdimming', /^(?:micro dimming|микрозатемнение|микро затемнение)$/i],
+        ['perfectnaturalmotion', /^(?:perfect natural motion|идеальное естественное движение)$/i],
+        ['game', /^(?:игровой режим|режим игры|game mode|game|игра)$/i],
+        ['night', /^(?:ночной режим|night mode)$/i],
+        ['cleardialogue', /^(?:четкий диалог|четкие диалоги|clear dialogue)$/i],
+        ['walladaptive', /^(?:адаптация к цвету стены|адаптивная настройка по цвету стены|wall colou?r adaptive)$/i],
+        ['ambilightboot', /^(?:анимация при запуске ambilight|анимация запуска ambilight|ambilight boot-up animation)$/i],
+        ['earc', /^(?:hdmi )?earc$/i],
+        ['arc', /^(?:hdmi )?arc$/i],
+        ['allm', /^(?:allm|auto low latency mode|автоматический режим низкой задержки)$/i],
+        ['vrr', /^(?:vrr|variable refresh rate|переменная частота обновления)$/i],
+        ['hgig', /^(?:режим )?hgig$/i],
+        ['hevc', /^(?:hevc|h\.?265|hevc\s*\/\s*h\.?265)$/i],
+        ['avc', /^(?:avc|h\.?264|avc\s*\/\s*h\.?264)$/i],
+        ['jpeg', /^(?:jpeg|jpg)$/i],
+        ['chromecast', /^(?:chromecast|google cast|chromecast built-in)$/i]
+    ];
+
+    function normalizeItem(value) {
+        let s = norm(translate(value))
+            .replace(/(\d),(\d)/g, '$1.$2')
+            .replace(/\s*\/\s*/g, '/')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        for (const [id, re] of SEMANTIC_ITEMS) {
+            if (re.test(s)) return id;
+        }
+
+        return s
+            .replace(/\bwi[\s-]?fi\b/g, 'wifi')
+            .replace(/\bhdmi\s*2[.,]1\b/g, 'hdmi2.1')
+            .replace(/\bhdr\s*10\s*\+/g, 'hdr10plus')
+            .replace(/\bhdr\s*10\b/g, 'hdr10')
+            .replace(/\bdolby\s+digital\s*\+/g, 'dolby digital plus')
+            .replace(/\bdvb[\s-]?s2\b/g, 'dvbs2')
+            .replace(/\bdvb[\s-]?s\b/g, 'dvbs')
+            .replace(/\bdvb[\s-]?t2\b/g, 'dvbt2')
+            .replace(/\bdvb[\s-]?t\b/g, 'dvbt')
+            .replace(/\bdvb[\s-]?c\b/g, 'dvbc')
+            .replace(/\bh[.\s-]?265\b/g, 'hevc')
+            .replace(/\bh[.\s-]?264\b/g, 'avc')
+            .replace(/\bjpg\b/g, 'jpeg')
+            .replace(/\bg[\s-]?sync\b/g, 'gsync')
+            .replace(/\bfree[\s-]?sync\b/g, 'freesync')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function splitOfficialList(value) {
+        return unique(
+            String(value || '')
+                .split(/\s*;\s*|\n+|\s*[•●]\s*|,\s+(?!\d)/)
+                .map(clean)
+                .filter(Boolean)
+        );
+    }
+
+    /* =========================================================
+       15. ИНТЕЛЛЕКТУАЛЬНОЕ СРАВНЕНИЕ
+    ========================================================= */
+
+    function technicalPresence(id, value) {
+        const s = norm(value);
+        const bool = featureBoolean(value);
+        if (bool !== null) return bool;
+        if (/^(?:нет|no|не поддерживается|not supported)\b/i.test(s)) return false;
+
+        if (id === 'hdmi_count' || id === 'usb_count') {
+            const count = portCount(value);
+            return count == null ? null : count > 0;
+        }
+        if (id === 'vesa') {
+            return dimensions(value, 2) ? true : null;
+        }
+
+        const patterns = {
+            bluetooth: /\bbluetooth\b|\bbt\s*[3456]\./i,
+            wifi: /\bwi[\s-]?fi\b|802\.11/i,
+            ethernet: /\bethernet\b|\brj-?45\b|\blan\b/i,
+            dolby_atmos: /\bdolby\s+atmos\b/i,
+            allm: /\ballm\b|auto low latency/i,
+            vrr: /\bvrr\b|variable refresh rate/i,
+            freesync: /\bfreesync\b/i,
+            gsync: /\bg[\s-]?sync\b/i,
+            hgig: /\bhgig\b/i,
+            hevc: /\bhevc\b|h\.?265/i,
+            ambilight_version: /ambilight|сторон|стран|sided/i,
+            ambilight: /ambilight/i,
+            browser: /web browser|internet browser|веб-браузер/i,
+            voice_assistant: /alexa|google assistant|bixby/i,
+            hdmi_arc: /\bearc\b|\barc\b/i,
+            epg: /\bepg\b|programme guide|телегид/i,
+            teletext: /teletext|телетекст|страниц|pages/i
+        };
+
+        if (patterns[id] && patterns[id].test(s)) return true;
+        return null;
+    }
+
+    function evidenceCompare(id, ours, official) {
+        const claimed = featureBoolean(ours);
+        if (claimed === null) return null;
+        const confirmed = technicalPresence(id, official);
+        if (confirmed === null) return null;
+        return {
+            status: claimed === confirmed ? 'ok' : 'diff',
+            note: 'Логическая проверка наличия: ' + clean(ours) + ' ↔ ' + clean(official)
+        };
+    }
+
+    function compareProcessors(a, b) {
+        const A = normalizeProcessor(a);
+        const B = normalizeProcessor(b);
+        if (!A || !B) return 'unknown';
+        if (A === B) return 'ok';
+
+        const genA = A.match(/\bp\s*(\d+)\b/i)?.[1];
+        const genB = B.match(/\bp\s*(\d+)\b/i)?.[1];
+        if (genA && genB && genA !== genB) return 'diff';
+        if (genA && genB && genA === genB) {
+            const aiA = /\bai\b/i.test(A);
+            const aiB = /\bai\b/i.test(B);
+            if (aiA !== aiB) return 'partial';
+            const sig = v => v.replace(/[\s_-]+/g, '');
+            return sig(A) === sig(B) ? 'ok' : 'partial';
+        }
+        return 'unknown';
+    }
+
+    function compareScalar(type, ours, official, ourId = '', officialId = '') {
+        const a = clean(ours);
+        const b = clean(official);
+        if (!a || !b) return 'unknown';
+        if (/^(?:—|-|n\/a|нет данных|не указано)$/i.test(a)) return 'unknown';
+        if (/^(?:—|-|n\/a|нет данных|не указано)$/i.test(b)) return 'unknown';
+
+        const id = ourId || officialId;
+
+        const evidence = evidenceCompare(id, a, b);
+        if (evidence) return evidence.status;
+
+        const boolA = featureBoolean(a);
+        const boolB = featureBoolean(b);
+        if (boolA !== null && boolB !== null) {
+            return boolA === boolB ? 'ok' : 'diff';
+        }
+
+        if (id === 'picture_processor') {
+            return compareProcessors(a, b);
+        }
+
+        if (id === 'ambilight_version') {
+            const A = ambilightSides(a);
+            const B = ambilightSides(b);
+            if (A != null && B != null) return A === B ? 'ok' : 'diff';
+        }
+
+        if (id === 'hdmi_count' || id === 'usb_count') {
+            const A = portCount(a);
+            const B = portCount(b);
+            if (A != null && B != null) return A === B ? 'ok' : 'diff';
+            if (A != null && boolB === true) return 'unknown';
+        }
+
+        if (
+            normalizeItem(a) === normalizeItem(b) &&
+            !(type === 'diag' && ourId !== officialId)
+        ) {
+            return 'ok';
+        }
+
+        if (type === 'feature') {
+            if (boolA === false && boolB === true) return 'diff';
+            if (boolA === true && boolB === false) return 'diff';
+            return 'unknown';
+        }
+
+        if (type === 'resolution') {
+            const A = parseResolution(a);
+            const B = parseResolution(b);
+            if (!A || !B) return 'unknown';
+            return A[0] === B[0] && A[1] === B[1] ? 'ok' : 'diff';
+        }
+
+        if (type === 'diag') {
+            const A = diagInches(a, ourId);
+            const B = diagInches(b, officialId);
+            if (A == null || B == null) return 'unknown';
+            return Math.abs(A - B) <= 0.5 ? 'ok' : 'diff';
+        }
+
+        if (type === 'dimensions' || type === 'vesa') {
+            const needed = type === 'vesa' ? 2 : 3;
+            const A = dimensions(a, needed);
+            const B = dimensions(b, needed);
+            if (!A || !B) return 'unknown';
+            const tolerance = type === 'vesa' ? 0 : 2;
+            return A.every((v, i) => Math.abs(v - B[i]) <= tolerance) ? 'ok' : 'diff';
+        }
+
+        if (['hz', 'count', 'number', 'length', 'weight', 'memory', 'power'].includes(type)) {
+            const A = numericValue(a, type);
+            const B = numericValue(b, type);
+            if (A == null || B == null) return 'unknown';
+            const qualifier = value => norm(value).match(/^(?:<=|>=|<|>|≤|≥)/)?.[0] || '';
+            if (qualifier(a) !== qualifier(b)) return 'unknown';
+
+            const tolerance = {
+                hz: 0,
+                count: 0,
+                number: 0.001,
+                length: 2,
+                weight: 0.05,
+                memory: 0,
+                power: 0.01
+            }[type];
+
+            return Math.abs(A - B) <= tolerance + 1e-9 ? 'ok' : 'diff';
+        }
+
+        if (type === 'panel') {
+            const A = normalizePanel(a);
+            const B = normalizePanel(b);
+            if (!A || !B) return 'unknown';
+            if (A === B) return 'ok';
+            if ([A, B].includes('qled') && [A, B].includes('mini-led')) return 'ambiguous';
+            if ([A, B].includes('led') && [A, B].includes('mini-led')) return 'partial';
+            return 'diff';
+        }
+
+        if (type === 'os') {
+            const A = normalizeOS(a);
+            const B = normalizeOS(b);
+            if (!A || !B) return 'unknown';
+            if (A !== B) return 'diff';
+            const va = nums(a);
+            const vb = nums(b);
+            if (va.length && vb.length) return va[0] === vb[0] ? 'ok' : 'diff';
+            if (va.length && !vb.length) return 'partial';
+            return 'ok';
+        }
+
+        if (type === 'arc') {
+            const arcStd = v => /\bearc\b/.test(norm(v)) ? 'earc' : /\barc\b/.test(norm(v)) ? 'arc' : '';
+            const A = arcStd(a);
+            const B = arcStd(b);
+            if (!A || !B) return 'unknown';
+            return A === B ? 'ok' : 'diff';
+        }
+
+        const na = normalizeItem(a);
+        const nb = normalizeItem(b);
+        if (na === nb) return 'ok';
+
+        if (/bluetooth|wifi|hdcp|freesync|dolby|hdr10|dvbs|dvbt|earc|arc/i.test(na + ' ' + nb)) {
+            const va = nums(na);
+            const vb = nums(nb);
+            if (va.length && vb.length && va.join('|') !== vb.join('|')) return 'diff';
+            if (na.includes(nb) || nb.includes(na)) return 'partial';
+        }
+
+        if (boolA !== null || boolB !== null) return 'unknown';
+
+        if (na.length >= 5 && nb.length >= 5 && (na.includes(nb) || nb.includes(na))) {
+            return 'partial';
+        }
+
+        const russianA = /[а-я]/i.test(na);
+        const russianB = /[а-я]/i.test(nb);
+        if (russianA !== russianB) return 'unknown';
+
+        return 'diff';
+    }
+
+    function itemEvidence(item, officialItems) {
+        const localNorm = normalizeItem(item);
+
+        for (const original of officialItems) {
+            const normalized = normalizeItem(original);
+            if (localNorm && localNorm === normalized) {
+                return {
+                    ok: true,
+                    evidence: original,
+                    method: 'Совпадение с учётом перевода и синонимов'
+                };
+            }
+
+            const translated = norm(translate(original));
+            const negated = /не поддерж|not supported|без поддержки|без ручной/i.test(translated);
+            if (negated) continue;
+
+            if (
+                localNorm === 'manualcalibration' &&
+                /ручная калибровка|ръчно калибриране|manual calibration/i.test(translated)
+            ) {
+                return {
+                    ok: true,
+                    evidence: original,
+                    method: 'Функция явно указана в составе официального описания'
+                };
+            }
+
+            if (localNorm === 'hdr10plus' && /hdr\s*10\s*\+/i.test(translated)) {
+                return {
+                    ok: true,
+                    evidence: original,
+                    method: 'Подтверждена поддержка HDR10+'
+                };
+            }
+
+            if (localNorm === 'memcfrc' && /memc\s*\/\s*frc/i.test(translated)) {
+                return {
+                    ok: true,
+                    evidence: original,
+                    method: 'Подтверждено MEMC / FRC'
+                };
+            }
+
+            if (localNorm === 'dolbyvision' && /dolby\s*vision/i.test(translated)) {
+                return {
+                    ok: true,
+                    evidence: original,
+                    method: 'Подтверждено Dolby Vision'
+                };
+            }
+
+            if (localNorm === 'dolbyatmos' && /dolby\s*atmos/i.test(translated)) {
+                return {
+                    ok: true,
+                    evidence: original,
+                    method: 'Подтверждено Dolby Atmos'
+                };
+            }
+        }
+
+        return {
+            ok: false,
+            evidence: '',
+            method: 'Не удалось подтвердить по этому полю'
+        };
+    }
+
+    function compareLists(ours, official) {
+        const ourItems = splitOfficialList(ours);
+        const offItems = splitOfficialList(official);
+
+        if (!ourItems.length || !offItems.length) {
+            return { status: 'unknown', items: [], missing: [] };
+        }
+
+        const used = new Set();
+        const items = ourItems.map(text => {
+            const ev = itemEvidence(text, offItems);
+            if (ev.ok) used.add(ev.evidence);
+            return {
+                text,
+                ok: ev.ok,
+                evidence: ev.evidence,
+                method: ev.method
+            };
+        });
+
+        const missing = offItems.filter(item => !used.has(item));
+        const passed = items.filter(item => item.ok).length;
+
+        let status = 'unknown';
+        if (items.length > 0 && passed === items.length) {
+            // Все наши пункты подтверждены — дополнительные пункты производителя не считаются ошибкой.
+            status = 'ok';
+        } else if (passed > 0) {
+            status = 'partial';
+        } else if (featureBoolean(official) === false) {
+            status = 'diff';
+        }
+
+        return { status, items, missing };
+    }
+
+    /* =========================================================
+       16. ПРОИЗВОДНЫЕ И СВЯЗАННЫЕ ХАРАКТЕРИСТИКИ
+    ========================================================= */
+
+    const FEATURE_SOURCES = [
+        { local: /^домашний кинотеатр$|^режим домашний кинотеатр$/, source: 'picture_enhancement', pattern: /home cinema|домашно кино|домашний кинотеатр/i },
+        { local: /^эко$|^режим эко$/, source: 'picture_enhancement', pattern: /(?:^|[^\p{L}])(?:eco|еко|эко)(?:$|[^\p{L}])/iu },
+        { local: /^монитор$|^режим монитор$/, source: 'picture_enhancement', pattern: /монитор|monitor/i },
+        { local: /^персональный$|^режим персональный$/, source: 'picture_enhancement', pattern: /персонален|персональный|personal/i },
+        { local: /идеальное естественное движение/, source: 'picture_enhancement', pattern: /perfect natural motion|идеальное естественное движение/i },
+        { local: /^dolby atmos$|поддержка dolby atmos/, source: 'sound_enhancement', pattern: /dolby\s+atmos/i },
+        { local: /поддержка dolby vision|^dolby vision$/, source: 'hdr', pattern: /dolby\s+vision/i },
+        { local: /^(?:поддержка )?hdr10\+$/, source: 'hdr', pattern: /\bhdr\s*10\s*\+/i },
+        { local: /^(?:поддержка )?hdr10$/, source: 'hdr', pattern: /\bhdr\s*10\b(?!\s*\+)/i },
+        { local: /^allm$|автовключение игрового режима/, source: 'hdmi21', pattern: /\ballm\b|auto low latency/i },
+        { local: /^vrr$|переменная частота обновления/, source: 'hdmi21', pattern: /\bvrr\b|variable refresh rate/i },
+        { local: /freesync/, source: 'gaming', pattern: /freesync/i },
+        { local: /^g-sync$/, source: 'gaming', pattern: /g-sync/i },
+        { local: /поддержка hevc/, source: 'video_formats', pattern: /\bhevc\b|h\.?265/i }
+    ];
+
+    const RELATED_EVIDENCE = [
+        { local: /^(?:поддержка )?bluetooth$/i, id: 'bluetooth', sources: ['wireless', 'bluetooth'] },
+        { local: /^(?:поддержка )?(?:wi[\s-]?fi|вай-фай)$/i, id: 'wifi', sources: ['wireless', 'wifi'] },
+        { local: /^(?:поддержка )?(?:hdmi|hdmi вход)$/i, id: 'hdmi_count', sources: ['hdmi_count'] },
+        { local: /^(?:поддержка )?usb$/i, id: 'usb_count', sources: ['usb_count'] },
+        { local: /dolby atmos/i, id: 'dolby_atmos', sources: ['sound_enhancement', 'audio_codec', 'dolby_atmos'] },
+        { local: /allm/i, id: 'allm', sources: ['hdmi21', 'gaming', 'hdmi_features', 'allm'] },
+        { local: /переменная частота обновления|^vrr$/i, id: 'vrr', sources: ['hdmi21', 'gaming', 'vrr'] },
+        { local: /freesync/i, id: 'freesync', sources: ['gaming', 'hdmi21', 'freesync'] },
+        { local: /g-sync/i, id: 'gsync', sources: ['gaming', 'hdmi21', 'gsync'] },
+        { local: /hgig/i, id: 'hgig', sources: ['gaming', 'hdmi21', 'hgig'] },
+        { local: /^(?:поддержка )?hevc$/i, id: 'hevc', sources: ['video_formats', 'hevc'] },
+        { local: /^(?:подсветка )?ambilight$/i, id: 'ambilight', sources: ['ambilight_version', 'ambilight'] }
+    ];
+
+    function findDerivedFeature(local, fields) {
+        const n = keyNorm(local.name);
+        for (const rule of FEATURE_SOURCES) {
+            if (!rule.local.test(n)) continue;
+            const matches = fields.filter(f =>
+                f.id === rule.source &&
+                rule.pattern.test(f.value) &&
+                !/^(?:нет|no|не поддерживается)/i.test(f.value)
+            );
+            if (!matches.length) continue;
+            const bool = featureBoolean(local.value);
+            return {
+                field: matches[0],
+                status: bool === true ? 'ok' : bool === false ? 'diff' : 'unknown',
+                note: 'Признак найден в составе характеристики: ' + matches[0].canonical
+            };
+        }
+        return null;
+    }
+
+    function relatedEvidence(local, fields) {
+        const name = keyNorm(local.name);
+        const claim = featureBoolean(local.value);
+        if (claim === null) return null;
+
+        for (const rule of RELATED_EVIDENCE) {
+            if (!rule.local.test(name)) continue;
+            for (const field of fields) {
+                if (!rule.sources.includes(field.id)) continue;
+                const officialValue = field.value;
+                if (field.id !== rule.id && featureBoolean(officialValue) !== null) continue;
+                const match = technicalPresence(rule.id, officialValue);
+                if (match !== true) continue;
+
+                return {
+                    field,
+                    status: claim ? 'ok' : 'diff',
+                    reason: 'Наличие подтверждено через связанное поле «' +
+                        field.canonical + '»: ' + officialValue
+                };
+            }
+        }
+        return null;
+    }
+
+    /* =========================================================
+       17. СОПОСТАВЛЕНИЕ ПОЛЕЙ И ПРИМЕНЕНИЕ ВТОРОГО ИСТОЧНИКА
+    ========================================================= */
+
+    function findMatchingFields(local, fields) {
+        const definition = identifyField(local.name);
+        let matches = [];
+
+        if (definition) {
+            matches = fields.filter(f => f.id === definition.id);
+            if (!matches.length && definition.id === 'diag') {
+                matches = fields.filter(f => f.id === 'diag_cm');
+            }
+            if (!matches.length && definition.id === 'diag_cm') {
+                matches = fields.filter(f => f.id === 'diag');
+            }
+        }
+
+        if (!matches.length) {
+            matches = fields.filter(f =>
+                keyNorm(f.originalName) === keyNorm(local.name) ||
+                keyNorm(f.canonical) === keyNorm(local.name)
+            );
+        }
+
+        const flight = matches.filter(f => f.source === 'Next.js Flight');
+        return flight.length ? flight : matches;
+    }
+
+    function makeRow(local, patch = {}) {
+        return {
+            name: local.name,
+            group: local.group || '',
+            ours: local.value,
+            offName: '',
+            offOriginalName: '',
+            off: '',
+            code: '',
+            status: 'unknown',
+            notes: [],
+            items: [],
+            missing: [],
+            local,
+            duplicateLocals: [],
+            duplicateGroups: [],
+            ...patch
+        };
+    }
+
+    function buildSingleLocalRow(local, officialFields, used) {
+        const matches = findMatchingFields(local, officialFields);
+        const localDefinition = identifyField(local.name);
+        const localId = localDefinition?.id || '';
+
+        if (!matches.length) {
+            const derived = findDerivedFeature(local, officialFields);
+            if (derived) {
+                used?.add(derived.field);
+                return makeRow(local, {
+                    status: derived.status,
+                    offName: derived.field.canonical,
+                    offOriginalName: derived.field.originalName,
+                    off: derived.field.value,
+                    code: derived.field.code,
+                    notes: [derived.note]
+                });
+            }
+
+            const related = relatedEvidence(local, officialFields);
+            if (related) {
+                used?.add(related.field);
+                return makeRow(local, {
+                    status: related.status,
+                    offName: related.field.canonical,
+                    offOriginalName: related.field.originalName,
+                    off: related.field.value,
+                    code: related.field.code,
+                    notes: [related.reason, 'Метод: логическая проверка наличия']
+                });
+            }
+
+            return makeRow(local, {
+                status: 'only_ours',
+                notes: ['Подходящая официальная характеристика не найдена']
+            });
+        }
+
+        matches.forEach(f => used?.add(f));
+
+        const distinctValues = unique(matches.map(f => normalizeItem(f.value)));
+        if (distinctValues.length > 1) {
+            return makeRow(local, {
+                status: 'ambiguous',
+                offName: matches.map(f => f.canonical).join(' / '),
+                offOriginalName: matches.map(f => f.originalName).join(' / '),
+                off: matches.map(f => f.value).join(' | '),
+                notes: ['Найдено несколько различных официальных значений']
+            });
+        }
+
+        const field = matches[0];
+        const type = localDefinition?.type || field.type || 'text';
+
+        const record = makeRow(local, {
+            offName: field.canonical,
+            offOriginalName: field.originalName,
+            off: field.value,
+            code: field.code,
+            notes: [
+                'Источник: ' + field.source,
+                'Официальное поле: ' + field.originalName
+            ]
+        });
+
+        if (field.code) record.notes.push('Код Philips: ' + field.code);
+
+        if (
+            type === 'list' ||
+            (listParts(local.value).length > 1 && listParts(field.value).length > 1)
+        ) {
+            const comparison = compareLists(local.value, field.value);
+            record.status = comparison.status;
+            record.items = comparison.items;
+            record.missing = comparison.missing;
+            record.notes.push('Список проверен внутри соответствующей характеристики');
+            if (record.status === 'ok' && record.missing.length) {
+                record.notes.push(
+                    'Все указанные у нас пункты подтверждены. Производитель дополнительно указывает ' +
+                    record.missing.length + ' пунктов.'
+                );
+            }
+        } else {
+            const evidence = evidenceCompare(localId || field.id, local.value, field.value);
+            if (evidence) {
+                record.status = evidence.status;
+                record.notes.push(evidence.note);
+            } else {
+                record.status = compareScalar(
+                    type,
+                    local.value,
+                    field.value,
+                    localDefinition?.id,
+                    field.id
+                );
+            }
+        }
+
+        if (['unknown', 'partial'].includes(record.status)) {
+            const related = relatedEvidence(local, officialFields);
+            if (related) {
+                record.status = related.status;
+                record.off = related.field.value;
+                record.offName = related.field.canonical;
+                record.offOriginalName = related.field.originalName;
+                record.code = related.field.code;
+                record.notes.push(related.reason);
+            }
+        }
+
+        return record;
+    }
+
+    function buildRows(localSpecs, officialFields) {
+        const rawRows = [];
+        const used = new Set();
+        const locals = localSpecs.filter(local => !SKIP.test(local.name));
+
+        for (const local of locals) {
+            rawRows.push(buildSingleLocalRow(local, officialFields, used));
+        }
+
+        // Обратное сравнение: официальные поля, которых у нас нет.
+        const added = new Set();
+        for (const field of officialFields) {
+            if (used.has(field)) continue;
+            const id = field.id || keyNorm(field.originalName);
+            if (added.has(id)) continue;
+            if (field.id && [...used].some(u => u.id === field.id)) continue;
+            added.add(id);
+
+            rawRows.push({
+                name: field.canonical,
+                group: field.group || 'Официальные характеристики',
+                ours: '',
+                offName: field.canonical,
+                offOriginalName: field.originalName,
+                off: field.value,
+                code: field.code,
+                status: field.id ? 'only_official' : 'unknown',
+                notes: [
+                    field.id
+                        ? 'Соответствующее поле у нас не найдено'
+                        : 'Официальное поле пока не добавлено в словарь',
+                    'Источник: ' + field.source
+                ],
+                items: [],
+                missing: [],
+                local: null,
+                duplicateLocals: [],
+                duplicateGroups: []
+            });
+        }
+
+        // Дедупликация повторяющихся характеристик на странице (сохраняем все DOM-узлы для подсветки).
+        const result = [];
+        const seen = new Map();
+
+        for (const row of rawRows) {
+            if (!row.local) {
+                result.push(row);
+                continue;
+            }
+            const identity = [
+                keyNorm(row.name),
+                norm(row.ours),
+                norm(row.off),
+                row.status
+            ].join('|');
+
+            if (seen.has(identity)) {
+                const prev = seen.get(identity);
+                prev.duplicateLocals.push(row.local);
+                if (row.group && row.group !== prev.group && !prev.duplicateGroups.includes(row.group)) {
+                    prev.duplicateGroups.push(row.group);
+                }
+                continue;
+            }
+            seen.set(identity, row);
+            result.push(row);
+        }
+
+        return result;
+    }
+
+    function applySecondaryEvidence(rows, official) {
+        const secondary = official?.secondary;
+        if (!secondary?.fields?.length) return;
+
+        let confirmed = 0;
+        let conflicts = 0;
+
+        for (const row of rows) {
+            if (!row.local) continue;
+            if (!['unknown', 'only_ours', 'partial', 'diff'].includes(row.status)) continue;
+
+            const alternative = buildSingleLocalRow(row.local, secondary.fields, null);
+            if (!alternative) continue;
+
+            if (row.status === 'diff' && alternative.status === 'ok') {
+                row.status = 'ambiguous';
+                row.notes.push('Основной и второй официальные сайты Philips расходятся.');
+                row.notes.push('Второй источник: ' + secondary.url);
+                conflicts++;
+                continue;
+            }
+
+            if (row.status === 'partial' && row.items?.length && alternative.items?.length) {
+                for (const item of row.items) {
+                    if (item.ok) continue;
+                    const extra = alternative.items.find(
+                        x => normalizeItem(x.text) === normalizeItem(item.text) && x.ok
+                    );
+                    if (!extra) continue;
+                    item.ok = true;
+                    item.evidence = extra.evidence;
+                    item.method = 'Подтверждено вторым официальным источником';
+                }
+                if (row.items.every(item => item.ok)) {
+                    row.status = 'ok';
+                    row.secondaryUrl = secondary.url;
+                    row.notes.push('Оставшиеся пункты подтверждены: ' + secondary.url);
+                    confirmed++;
+                }
+                continue;
+            }
+
+            if (['unknown', 'only_ours'].includes(row.status) && alternative.status === 'ok') {
+                row.status = 'ok';
+                row.off = alternative.off;
+                row.offName = alternative.offName;
+                row.offOriginalName = alternative.offOriginalName;
+                row.code = alternative.code;
+                row.items = alternative.items || [];
+                row.missing = alternative.missing || [];
+                row.secondaryUrl = secondary.url;
+                row.notes = [
+                    'Подтверждено вторым официальным источником Philips',
+                    secondary.url,
+                    ...(alternative.notes || [])
+                ];
+                confirmed++;
+            }
+        }
+
+        log('[SECONDARY RESULT] confirmed=' + confirmed + ' conflicts=' + conflicts);
+    }
+
+    /* =========================================================
+       18. СТАТИСТИКА
+    ========================================================= */
+
+    function statistics(rows) {
+        const counts = {};
+        for (const key of Object.keys(STATUS)) counts[key] = 0;
+        for (const row of rows) counts[row.status] = (counts[row.status] || 0) + 1;
+
+        const localRows = rows.filter(row => row.local);
+        const checked = localRows.filter(row =>
+            ['ok', 'diff', 'partial'].includes(row.status)
+        ).length;
+        const total = localRows.length;
+        const coverage = total ? Math.round((checked / total) * 100) : 0;
+
+        return { counts, total, checked, coverage };
+    }
+
+    /* =========================================================
+       19. ПОДСВЕТКА НА САЙТЕ (КОМПАКТНАЯ, БЕЗ НАЛОЖЕНИЯ ЛИНИЙ)
+    ========================================================= */
+
+    function rememberOriginal(el) {
+        if (!el || ORIGINAL.has(el)) return;
+        ORIGINAL.set(el, {
+            nodes: [...el.childNodes],
+            className: el.className
+        });
+    }
+
+    function restoreOriginals() {
+        for (const [el, original] of ORIGINAL) {
+            if (!el.isConnected) continue;
+            el.replaceChildren(...original.nodes);
+            el.className = original.className;
+        }
+        ORIGINAL.clear();
+    }
+
+    function makeCompactButton(row) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'pt361-status-button pt361-' + row.status;
+        button.textContent = STATUS[row.status]?.icon || '?';
+        button.title = STATUS[row.status]?.title || 'Подробнее';
+        button.setAttribute('aria-label', button.title);
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            showDetails(row);
+        });
+        return button;
+    }
+
+    function drawSingle(local, row) {
+        const valueEl = local.valueEl;
+        if (!valueEl || !valueEl.isConnected) return;
+        rememberOriginal(valueEl);
+
+        const single = document.createElement('div');
+        single.className = 'pt361-single pt361-' + row.status;
+
+        const text = document.createElement('span');
+        text.className = 'pt361-single-text';
+        const original = ORIGINAL.get(valueEl);
+        if (original) text.append(...original.nodes);
+        else text.textContent = local.value;
+
+        single.append(text, makeCompactButton(row));
+        valueEl.replaceChildren(single);
+    }
+
+    function drawList(local, row) {
+        const valueEl = local.valueEl;
+        if (!valueEl || !valueEl.isConnected) return;
+        rememberOriginal(valueEl);
+
+        const wrap = document.createElement('div');
+        wrap.className = 'pt361-value-wrap';
+
+        for (const item of row.items) {
+            const line = document.createElement('div');
+            const lineState = item.ok
+                ? 'ok'
+                : row.status === 'diff'
+                    ? 'diff'
+                    : 'unknown';
+
+            line.className = 'pt361-line pt361-line-' + lineState;
+
+            const icon = document.createElement('span');
+            icon.className = 'pt361-line-icon';
+            icon.textContent = item.ok ? '✓' : lineState === 'diff' ? '✕' : '?';
+
+            const text = document.createElement('span');
+            text.className = 'pt361-line-text';
+            text.textContent = item.text;
+
+            line.append(icon, text);
+            line.title = item.evidence
+                ? 'Официальное подтверждение: ' + item.evidence
+                : 'Нажмите для уточнения';
+
+            line.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                showDetails(row);
+            });
+            wrap.appendChild(line);
+        }
+
+        if (row.missing?.length) {
+            const extra = document.createElement('button');
+            extra.type = 'button';
+            extra.className = 'pt361-extra';
+            extra.textContent = '+ Ещё у производителя: ' + row.missing.length;
+            extra.title = row.missing.map(item => translate(item)).join('\n');
+            extra.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                showDetails(row);
+            });
+            wrap.appendChild(extra);
+        }
+
+        valueEl.replaceChildren(wrap);
+    }
+
+    function highlightRows(rows) {
+        for (const row of rows) {
+            if (!row.local) continue;
+            const locals = [row.local, ...(row.duplicateLocals || [])];
+            for (const local of locals) {
+                if (!local?.valueEl) continue;
+                if (row.items?.length > 1 && listParts(local.value).length > 1) {
+                    drawList(local, row);
+                } else {
+                    drawSingle(local, row);
+                }
+            }
+        }
+    }
+
+    /* =========================================================
+       20. СТРАНИЦА СРАВНЕНИЯ
+    ========================================================= */
+
+    function parseCompare() {
+        const cards = [
+            ...document.querySelectorAll(
+                '.comparison-card.comparison__items-card,.comparison-card,.compare-item'
+            )
+        ];
+        const products = cards.map(card => {
+            const a = card.querySelector('a[href*=".html"]') || card.querySelector('a[href]');
+            const title = textOf(card.querySelector('[class*="title"]') || a || card);
+            return { title, href: a?.href || '', specs: [] };
+        });
+        if (!products.length) return [];
+
+        const rows = document.querySelectorAll(
+            '.compare-table-block__row.js-compare-row,.compare-table__row,.compare-row'
+        );
+        for (const row of rows) {
+            const label = row.querySelector('.js-compare-cell-title,.compare-table__name,th');
+            if (!label) continue;
+            const name = textOf(label).replace(/:$/, '');
+            if (!name) continue;
+
+            const cells = [
+                ...row.querySelectorAll(
+                    '.js-compare-cell:not(.js-compare-cell-title),.compare-table__value,td:not(:first-child)'
+                )
+            ].filter(cell => cell !== label && !cell.contains(label) && !label.contains(cell));
+
+            cells.slice(0, products.length).forEach((cell, index) => {
+                const value = textOf(cell, true);
+                if (!value) return;
+                products[index].specs.push({
+                    name,
+                    value,
+                    group: 'Сравнение',
+                    nameEl: cell,
+                    valueEl: cell
+                });
+            });
+        }
+        return products.filter(p => p.title && p.specs.length);
+    }
+
+    /* =========================================================
+       21. ВЫГРУЗКА CSV / JSON
+    ========================================================= */
+
+    function csvEscape(value) {
+        let s = String(value ?? '').replace(/[\r\n]+/g, ' / ');
+        if (/^[\s]*[=+\-@]/.test(s)) s = "'" + s;
+        return '"' + s.replace(/"/g, '""') + '"';
+    }
+
+    function exportCsv() {
+        if (!lastResult?.products?.length) {
+            toast('Нет данных для экспорта');
+            return;
+        }
+        const headers = [
+            'URL товара',
+            'Бренд',
+            'Модель',
+            'Официальный URL',
+            'Группа',
+            'Поле',
+            'У нас',
+            'Официальное поле',
+            'Официальное оригинальное название',
+            'Код Philips',
+            'Официальное значение',
+            'Перевод',
+            'Статус',
+            'Не подтверждено',
+            'Дополнительно у производителя',
+            'Комментарий'
+        ];
+        const lines = [headers.map(csvEscape).join(';')];
+
+        for (const product of lastResult.products) {
+            for (const row of product.rows) {
+                lines.push([
+                    product.href,
+                    BRANDS[product.brand]?.title || '',
+                    product.model,
+                    product.official?.url || '',
+                    row.group,
+                    row.name,
+                    row.ours,
+                    row.offName,
+                    row.offOriginalName,
+                    row.code,
+                    row.off,
+                    translate(row.off),
+                    STATUS[row.status]?.title || '',
+                    row.items?.filter(item => !item.ok).map(item => item.text).join(' | ') || '',
+                    row.missing?.join(' | ') || '',
+                    row.notes?.join(' | ') || ''
+                ].map(csvEscape).join(';'));
+            }
+        }
+
+        const name = lastResult.products.length === 1
+            ? lastResult.products[0].model
+            : 'compare';
+
+        download(
+            'Philips-TV-' + String(name || 'report').replace(/[^\w-]/g, '_') + '.csv',
+            '\ufeff' + lines.join('\r\n'),
+            'text/csv;charset=utf-8'
+        );
+        toast('CSV сохранён');
+    }
+
+    function exportJson() {
+        if (!lastResult?.products?.length) {
+            toast('Нет данных для экспорта');
+            return;
+        }
+        const data = lastResult.products.map(product => ({
+            title: product.title,
+            brand: product.brand,
+            model: product.model,
+            url: product.href,
+            official: product.official,
+            local: product.specs.map(s => ({
+                group: s.group,
+                name: s.name,
+                value: s.value
+            })),
+            comparison: product.rows.map(row => ({
+                name: row.name,
+                ours: row.ours,
+                official: row.off,
+                originalName: row.offOriginalName,
+                code: row.code,
+                status: row.status,
+                notes: row.notes,
+                items: row.items,
+                missing: row.missing
+            }))
+        }));
+
+        download(
+            'Philips-TV-diagnostics.json',
+            JSON.stringify({
+                version: VERSION,
+                date: new Date().toISOString(),
+                products: data
+            }, null, 2),
+            'application/json;charset=utf-8'
+        );
+        toast('JSON сохранён');
+    }
+
+    /* =========================================================
+       22. СТИЛИ ПОДСВЕТКИ НА СТРАНИЦЕ
+    ========================================================= */
+
+    GM_addStyle(`
+        .pt361-value-wrap {
+            display:flex !important;
+            flex-direction:column !important;
+            align-items:stretch !important;
+            justify-content:flex-start !important;
+            width:100% !important;
+            max-width:100% !important;
+            min-width:0 !important;
+            padding:4px 0 !important;
+            margin:0 !important;
+            gap:6px !important;
+            text-align:left !important;
+            box-sizing:border-box !important;
+            background:transparent !important;
+            border:0 !important;
+            box-shadow:none !important;
+        }
+
+        .pt361-single {
+            display:flex !important;
+            align-items:center !important;
+            justify-content:space-between !important;
+            gap:10px !important;
+            box-sizing:border-box !important;
+            width:100% !important;
+            min-width:0 !important;
+            max-width:100% !important;
+            min-height:30px !important;
+            padding:6px 10px !important;
+            border:0 !important;
+            border-radius:7px !important;
+            margin:2px 0 !important;
+            box-shadow:none !important;
+            text-align:left !important;
+        }
+
+        .pt361-single-text {
+            display:block !important;
+            flex:1 1 auto !important;
+            min-width:0 !important;
+            text-align:left !important;
+            line-height:1.45 !important;
+            overflow-wrap:anywhere !important;
+            margin:0 !important;
+            padding:0 !important;
+            font-size:inherit !important;
+            font-weight:inherit !important;
+            background:none !important;
+            border:0 !important;
+        }
+
+        .pt361-single.pt361-ok { background:#edf9f1 !important; }
+        .pt361-single.pt361-diff { background:#fff0f0 !important; }
+        .pt361-single.pt361-partial { background:#fff8e8 !important; }
+        .pt361-single.pt361-unknown { background:#f8f3ff !important; }
+        .pt361-single.pt361-only_ours { background:#f4f7f9 !important; }
+        .pt361-single.pt361-ambiguous { background:#fffbe9 !important; }
+
+        .pt361-line {
+            display:flex !important;
+            align-items:flex-start !important;
+            gap:8px !important;
+            width:100% !important;
+            max-width:100% !important;
+            min-width:0 !important;
+            box-sizing:border-box !important;
+            margin:0 !important;
+            padding:7px 10px !important;
+            border:0 !important;
+            border-radius:7px !important;
+            box-shadow:none !important;
+            text-align:left !important;
+            font-size:12px !important;
+            font-weight:500 !important;
+            line-height:1.45 !important;
+            white-space:normal !important;
+            overflow-wrap:anywhere !important;
+            cursor:pointer !important;
+        }
+
+        .pt361-line:hover { filter:brightness(.97) !important; }
+
+        .pt361-line-icon {
+            display:inline-flex !important;
+            flex:0 0 18px !important;
+            justify-content:center !important;
+            align-items:center !important;
+            width:18px !important;
+            height:18px !important;
+            border-radius:50% !important;
+            font-weight:800 !important;
+            line-height:1 !important;
+            font-size:11px !important;
+            padding:0 !important;
+            margin:1px 0 0 !important;
+        }
+
+        .pt361-line-text {
+            display:block !important;
+            flex:1 1 auto !important;
+            min-width:0 !important;
+            text-align:left !important;
+            overflow-wrap:anywhere !important;
+            white-space:normal !important;
+            line-height:1.45 !important;
+            padding:0 !important;
+            margin:0 !important;
+        }
+
+        .pt361-line-ok { background:#eaf8ef !important; color:#17643c !important; }
+        .pt361-line-ok .pt361-line-icon { background:#c7ecd5 !important; color:#126d39 !important; }
+
+        .pt361-line-unknown { background:#fff5e1 !important; color:#92600e !important; }
+        .pt361-line-unknown .pt361-line-icon { background:#ffe5ad !important; color:#956103 !important; }
+
+        .pt361-line-diff { background:#fff0f0 !important; color:#a9212e !important; }
+        .pt361-line-diff .pt361-line-icon { background:#ffd3d7 !important; color:#ac1e2c !important; }
+
+        button.pt361-status-button {
+            all:initial !important;
+            display:inline-flex !important;
+            flex:0 0 22px !important;
+            align-items:center !important;
+            justify-content:center !important;
+            width:22px !important;
+            min-width:22px !important;
+            max-width:22px !important;
+            height:22px !important;
+            min-height:22px !important;
+            max-height:22px !important;
+            border-radius:50% !important;
+            box-sizing:border-box !important;
+            border:0 !important;
+            outline:0 !important;
+            box-shadow:none !important;
+            padding:0 !important;
+            margin:0 !important;
+            font-family:Arial,sans-serif !important;
+            font-size:12px !important;
+            font-weight:800 !important;
+            line-height:1 !important;
+            cursor:pointer !important;
+            position:static !important;
+            transform:none !important;
+        }
+
+        button.pt361-status-button::before,
+        button.pt361-status-button::after {
+            content:none !important;
+            display:none !important;
+        }
+
+        button.pt361-status-button:hover { filter:brightness(.92) !important; }
+        button.pt361-status-button:focus-visible { outline:2px solid #4288ba !important; outline-offset:2px !important; }
+
+        button.pt361-status-button.pt361-ok { background:#ccefd9 !important; color:#157844 !important; }
+        button.pt361-status-button.pt361-diff { background:#ffd6db !important; color:#b52132 !important; }
+        button.pt361-status-button.pt361-partial { background:#ffe6b0 !important; color:#9b6300 !important; }
+        button.pt361-status-button.pt361-unknown { background:#eadbff !important; color:#7541af !important; }
+        button.pt361-status-button.pt361-only_ours { background:#e3e9ef !important; color:#5c7186 !important; }
+        button.pt361-status-button.pt361-ambiguous { background:#ffedaf !important; color:#927000 !important; }
+
+        button.pt361-extra {
+            all:initial !important;
+            display:inline-flex !important;
+            align-self:flex-start !important;
+            align-items:center !important;
+            justify-content:flex-start !important;
+            box-sizing:border-box !important;
+            max-width:100% !important;
+            padding:6px 10px !important;
+            margin:2px 0 0 !important;
+            border:0 !important;
+            box-shadow:none !important;
+            border-radius:6px !important;
+            background:#edf5ff !important;
+            color:#286896 !important;
+            font-family:Arial,sans-serif !important;
+            font-size:11px !important;
+            font-weight:600 !important;
+            line-height:1.35 !important;
+            white-space:normal !important;
+            text-align:left !important;
+            cursor:pointer !important;
+        }
+
+        button.pt361-extra:hover { background:#dceeff !important; }
+        button.pt361-extra::before,
+        button.pt361-extra::after { content:none !important; display:none !important; }
+    `);
+
+    /* =========================================================
+       23. ИНТЕРФЕЙС ПАНЕЛИ (SHADOW DOM)
+    ========================================================= */
+
+    const host = document.createElement('div');
+    host.id = 'pt361-root';
+    document.body.appendChild(host);
+
+    const shadow = host.attachShadow({ mode: 'open' });
+
+    shadow.innerHTML = `
+        <style>
+            :host {
+                all:initial;
+                font-family:"Segoe UI",Arial,sans-serif;
+                color:#dfedf2;
+                font-size:13px;
+                line-height:1.45;
+            }
+            * { box-sizing:border-box; }
+            button,input { font-family:inherit; }
+            button { cursor:pointer; transition:background .15s,border-color .15s; }
+            button:hover { filter:brightness(1.15); }
+            button:disabled { opacity:.5; cursor:default; }
+            a { color:#4adbf1; text-decoration:none; }
+
+            #toggle {
+                position:fixed;
+                z-index:2147483638;
+                right:18px;
+                bottom:18px;
+                display:flex;
+                align-items:center;
+                gap:10px;
+                padding:12px 18px;
+                border:1px solid #22576a;
+                border-radius:30px;
+                background:linear-gradient(135deg,#10303d,#091e28);
+                color:#e7fbff;
+                font-size:13px;
+                font-weight:700;
+                box-shadow:0 9px 35px #0005;
+            }
+            #led {
+                width:10px;
+                height:10px;
+                border-radius:50%;
+                background:#648896;
+            }
+
+            #panel {
+                position:fixed;
+                z-index:2147483639;
+                right:16px;
+                bottom:72px;
+                width:min(1040px,calc(100vw - 32px));
+                height:min(88vh,920px);
+                display:none;
+                flex-direction:column;
+                background:#071820;
+                border:1px solid #235065;
+                border-radius:16px;
+                overflow:hidden;
+                box-shadow:0 25px 90px #0009;
+            }
+            #panel.open { display:flex; }
+
+            .header {
+                display:flex;
+                gap:8px;
+                align-items:center;
+                flex-wrap:wrap;
+                padding:12px 15px;
+                background:linear-gradient(100deg,#103643,#0a202b);
+                border-bottom:1px solid #214553;
+            }
+            .logo {
+                padding:7px 9px;
+                background:linear-gradient(135deg,#19e0dc,#05a5b8);
+                color:#05323b;
+                font-size:12px;
+                font-weight:900;
+                border-radius:9px;
+            }
+            .title { font-size:14px; font-weight:800; margin-right:4px; }
+            .version {
+                padding:3px 8px;
+                background:#0a202a;
+                border:1px solid #2b5666;
+                border-radius:12px;
+                font-size:10px;
+                color:#80bcc9;
+            }
+
+            .btn {
+                padding:8px 12px;
+                font-size:12px;
+                font-weight:700;
+                color:#d6edf2;
+                background:#102c39;
+                border:1px solid #265063;
+                border-radius:9px;
+            }
+            .btn.primary,.btn.active {
+                background:#11c9ca;
+                color:#052931;
+                border-color:#11c9ca;
+            }
+            .btn.red {
+                background:#532832;
+                border-color:#9c3b48;
+                color:#ffb7bd;
+            }
+            .btn.small { padding:6px 10px; font-size:11px; }
+            #close { margin-left:auto; }
+
+            #content { flex:1; overflow:auto; padding:14px 16px; }
+            #content::-webkit-scrollbar,
+            #modalBody::-webkit-scrollbar { width:10px; height:10px; }
+            #content::-webkit-scrollbar-thumb,
+            #modalBody::-webkit-scrollbar-thumb { background:#1a6173; border-radius:10px; }
+            #content::-webkit-scrollbar-track { background:#071820; }
+
+            .card {
+                padding:14px 16px;
+                background:#0b222d;
+                border:1px solid #1c4050;
+                border-radius:12px;
+                margin-bottom:12px;
+            }
+            .card-title {
+                font-weight:800;
+                color:#f0faff;
+                font-size:14.5px;
+                margin:0 0 8px;
+                overflow-wrap:anywhere;
+            }
+            .muted {
+                color:#80a6b4;
+                font-size:11.5px;
+                line-height:1.5;
+                margin:3px 0;
+                overflow-wrap:anywhere;
+            }
+            .muted b { color:#def5fa; }
+
+            .summary-bar {
+                display:flex;
+                flex-wrap:wrap;
+                gap:10px 20px;
+                padding:11px 14px;
+                margin:0 0 12px;
+                background:#0b2530;
+                border:1px solid #204653;
+                border-radius:10px;
+                font-size:12px;
+                font-weight:600;
+            }
+
+            .urlrow { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+            .urlrow input {
+                min-width:180px;
+                flex:1;
+                padding:9px 10px;
+                color:#e2f6fa;
+                background:#061720;
+                border:1px solid #2b5365;
+                border-radius:9px;
+                font-size:12px;
+                outline:none;
+            }
+            .urlrow input:focus { border-color:#00ced1; }
+
+            .chips { display:flex; gap:7px; flex-wrap:wrap; margin:11px 0 14px; }
+            .chip {
+                display:flex;
+                gap:6px;
+                align-items:center;
+                padding:6px 10px;
+                font-size:11px;
+                font-weight:700;
+                border-radius:9px;
+                background:#0b222d;
+                border:1px solid #265063;
+                color:#c4e0e8;
+            }
+            .chip.selected { outline:2px solid currentColor; outline-offset:1px; }
+
+            .progress-track {
+                background:#06151d;
+                height:8px;
+                border-radius:8px;
+                overflow:hidden;
+                margin:8px 0;
+            }
+            .progress-value {
+                height:100%;
+                border-radius:8px;
+                background:linear-gradient(90deg,#00a3ac,#30dcb3);
+            }
+            .progress-text {
+                display:flex;
+                justify-content:space-between;
+                gap:12px;
+                font-size:12px;
+                font-weight:600;
+                color:#a9d5df;
+            }
+
+            .table-box {
+                overflow:auto;
+                border:1px solid #1c4050;
+                border-radius:10px;
+                margin-bottom:12px;
+            }
+            table {
+                width:100%;
+                border-collapse:collapse;
+                font-size:12px;
+                table-layout:fixed;
+            }
+            th {
+                text-align:left;
+                background:#11303d;
+                color:#91b8c6;
+                padding:10px 12px;
+                font-size:10.5px;
+                text-transform:uppercase;
+                letter-spacing:.035em;
+            }
+            td {
+                vertical-align:top;
+                padding:10px 12px;
+                border-top:1px solid #173643;
+                overflow-wrap:anywhere;
+                white-space:normal;
+                line-height:1.45;
+                color:#d9eef4;
+                text-align:left;
+            }
+            tr:hover td { background:#12313e; }
+
+            .field { color:#f2fbff; font-weight:600; }
+            .original {
+                color:#789eac;
+                font-size:10px;
+                margin-top:4px;
+                line-height:1.35;
+            }
+
+            .status {
+                display:inline-flex;
+                align-items:center;
+                justify-content:center;
+                gap:5px;
+                padding:5px 9px;
+                background:#0a202b;
+                border:1px solid currentColor;
+                border-radius:8px;
+                font-size:10.5px;
+                font-weight:700;
+                max-width:100%;
+                white-space:normal;
+                line-height:1.25;
+            }
+
+            .item {
+                padding:5px 8px;
+                margin:0 0 4px;
+                border-radius:6px;
+                font-size:11.5px;
+                line-height:1.4;
+            }
+            .item.ok { color:#97edbf; background:#123b2d; }
+            .item.diff { color:#ffd49b; background:#3d2f18; }
+            .item.new { color:#9ed8ff; background:#102f49; }
+
+            .extra-pill {
+                display:inline-flex;
+                padding:4px 8px;
+                background:#10354b;
+                border-radius:6px;
+                color:#85ceff;
+                font-size:10.5px;
+                font-weight:600;
+                margin-top:3px;
+            }
+
+            .warning {
+                padding:11px 14px;
+                border-radius:10px;
+                border:1px solid #8b6829;
+                background:#382d1d;
+                color:#ffd895;
+                font-size:12px;
+                margin:10px 0;
+            }
+            .success {
+                padding:11px 14px;
+                border:1px solid #236846;
+                background:#103527;
+                border-radius:10px;
+                color:#9feec1;
+                margin:10px 0;
+            }
+
+            .actions { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
+
+            .footer {
+                display:flex;
+                flex-wrap:wrap;
+                align-items:center;
+                gap:8px;
+                padding:11px 15px;
+                background:#0a202b;
+                border-top:1px solid #214553;
+            }
+
+            .log {
+                max-height:340px;
+                overflow:auto;
+                white-space:pre-wrap;
+                overflow-wrap:anywhere;
+                font-size:10.5px;
+                color:#8fb2bf;
+                background:#06151c;
+                padding:12px;
+                border-radius:8px;
+                font-family:Consolas,monospace;
+            }
+
+            details {
+                margin:11px 0;
+                background:#0b222d;
+                border:1px solid #1c4050;
+                border-radius:10px;
+                overflow:hidden;
+            }
+            summary {
+                padding:11px 14px;
+                font-size:12px;
+                font-weight:700;
+                color:#a8d9e5;
+                cursor:pointer;
+            }
+
+            .empty { padding:26px; text-align:center; color:#86a9b7; }
+
+            #modal {
+                display:none;
+                position:fixed;
+                inset:0;
+                z-index:2147483646;
+                align-items:center;
+                justify-content:center;
+                padding:15px;
+                background:#0008;
+            }
+            #modal.open { display:flex; }
+            #modalBody {
+                width:min(660px,95vw);
+                max-height:85vh;
+                overflow:auto;
+                padding:20px;
+                background:#0b222d;
+                border:1px solid #2b596b;
+                border-radius:16px;
+                box-shadow:0 25px 80px #0009;
+            }
+
+            .value-box {
+                padding:11px 13px;
+                background:#061720;
+                border-left:3px solid #13c9cb;
+                border-radius:8px;
+                margin:5px 0 12px;
+                color:#e4f5fa;
+                white-space:normal;
+                line-height:1.5;
+                overflow-wrap:anywhere;
+            }
+
+            .proof-box {
+                padding:8px 11px;
+                background:#10372d;
+                color:#a8efcb;
+                border-radius:8px;
+                margin:6px 0;
+                line-height:1.45;
+                font-size:11.5px;
+            }
+            .proof-box span {
+                display:block;
+                color:#80b7a1;
+                margin-top:3px;
+                font-size:10px;
+            }
+
+            .search-link {
+                display:inline-flex;
+                align-items:center;
+                justify-content:center;
+                color:#a5dbff;
+                border:1px solid #2e668b;
+                border-radius:8px;
+                background:#10344b;
+                padding:8px 12px;
+                font-size:11.5px;
+                font-weight:700;
+                text-decoration:none;
+            }
+            .search-link:hover { background:#174965; }
+
+            #toast {
+                display:none;
+                position:fixed;
+                z-index:2147483647;
+                bottom:25px;
+                left:50%;
+                transform:translateX(-50%);
+                padding:12px 18px;
+                background:#103543;
+                border:1px solid #10c5c9;
+                border-radius:11px;
+                font-size:13px;
+                font-weight:700;
+                color:#e3fbff;
+                box-shadow:0 12px 40px #0007;
+            }
+            #toast.open { display:block; }
+
+            .loader {
+                width:24px;
+                height:24px;
+                border:3px solid #254b59;
+                border-top-color:#16d8d4;
+                border-radius:50%;
+                animation:spin .7s linear infinite;
+                margin:14px auto;
+            }
+            @keyframes spin { to { transform:rotate(360deg); } }
+
+            @media(max-width:650px) {
+                #panel { right:6px; bottom:70px; width:calc(100vw - 12px); }
+                #content { padding:9px; }
+                table { min-width:620px; }
+            }
+        </style>
+
+        <button id="toggle">
+            <span id="led"></span>
+            <span id="toggleText">Сверка TV v${VERSION}</span>
+        </button>
+
+        <div id="panel">
+            <div class="header">
+                <div class="logo">TV</div>
+                <div class="title">PHILIPS-TV СВЕРКА</div>
+                <span class="version">v${VERSION}</span>
+                <button class="btn primary" id="run">Запустить</button>
+                <button class="btn red" id="stop" disabled>Стоп</button>
+                <button class="btn" id="translate">Перевод</button>
+                <button class="btn" id="reader">Reader</button>
+                <button class="btn" id="close">✕</button>
+            </div>
+
+            <div id="content"></div>
+
+            <div class="footer">
+                <button class="btn small" id="csv">Скачать CSV</button>
+                <button class="btn small" id="json">JSON</button>
+                <button class="btn small" id="copylog">Копировать диагностику</button>
+                <button class="btn small" id="rerun">Перепроверить</button>
+                <button class="btn small" id="clear">Сброс кэша</button>
+            </div>
+        </div>
+
+        <div id="modal"><div id="modalBody"></div></div>
+        <div id="toast"></div>
+    `;
+
+    const $ = id => shadow.getElementById(id);
+    let toastTimer = null;
+
+    function toast(message) {
+        $('toast').textContent = message;
+        $('toast').classList.add('open');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => $('toast').classList.remove('open'), 3000);
+    }
+
+    function setStatus(text, color = '#6993a4') {
+        $('toggleText').textContent = text;
+        $('led').style.background = color;
+    }
+
+    function setContent(html) {
+        $('content').innerHTML = html;
+    }
+
+    function setBusy(busy) {
+        $('run').disabled = busy;
+        $('rerun').disabled = busy;
+        $('clear').disabled = busy;
+        $('stop').disabled = !busy;
+        $('reader').disabled = busy;
+    }
+
+    function syncSettings() {
+        $('translate').classList.toggle('active', showTranslation);
+        $('reader').classList.toggle('active', useReader);
+    }
+
+    function currentProductForRow(row) {
+        if (!lastResult?.products) return null;
+        return lastResult.products.find(p => p.rows.includes(row)) || lastResult.products[0];
+    }
+
+    function renderCompactItems(row) {
+        const itemsHtml = (row.items || []).map(item =>
+            `<div class="item ${item.ok ? 'ok' : 'diff'}">${item.ok ? '✓' : '?'} ${esc(item.text)}</div>`
+        ).join('');
+        const extraHtml = row.missing?.length
+            ? `<div class="extra-pill">+ Ещё у производителя: ${row.missing.length}</div>`
+            : '';
+        return itemsHtml + extraHtml;
+    }
+
+    function showDetails(row) {
+        const state = STATUS[row.status];
+        const translated = translate(row.off);
+        const product = currentProductForRow(row);
+
+        const confirmedItems = (row.items || []).filter(item => item.ok && item.evidence);
+        const proofHtml = confirmedItems.length
+            ? `<div class="muted" style="margin-top:12px">ПОДТВЕРЖДЕНИЯ ПРОИЗВОДИТЕЛЯ</div>` +
+              confirmedItems.map(item =>
+                  `<div class="proof-box">✓ ${esc(item.text)}<span>${esc(item.evidence)}</span><span>${esc(item.method || '')}</span></div>`
+              ).join('')
+            : '';
+
+        const missingHtml = row.missing?.length
+            ? `<div class="muted" style="margin-top:12px">ДОПОЛНИТЕЛЬНО У ПРОИЗВОДИТЕЛЯ (${row.missing.length})</div>` +
+              row.missing.map(item => {
+                  const tr = translate(item);
+                  return `<div class="item new">+ ${esc(tr)}${tr !== item ? `<div class="original">${esc(item)}</div>` : ''}</div>`;
+              }).join('')
+            : '';
+
+        let searchHtml = '';
+        if (
+            product?.model &&
+            ['partial', 'unknown', 'only_ours', 'ambiguous', 'diff'].includes(row.status)
+        ) {
+            const brandTitle = BRANDS[product.brand]?.title || '';
+            const query = [brandTitle, '"' + product.model + '"', row.name, row.ours].join(' ');
+            const officialQuery = [
+                '"' + product.model + '"',
+                row.name,
+                product.brand === 'philips'
+                    ? '(site:philips.co.uk OR site:philips.bg OR site:philips.com OR site:philips.ie OR site:philips.ua)'
+                    : ''
+            ].join(' ');
+            const manualQuery = ['"' + product.model + '"', row.name, 'filetype:pdf'].join(' ');
+
+            searchHtml = `
+                <div class="muted" style="margin-top:14px">УТОЧНИТЬ В ИНТЕРНЕТЕ</div>
+                <div class="actions">
+                    <a class="search-link" target="_blank" rel="noopener noreferrer" href="https://www.google.com/search?q=${encodeURIComponent(officialQuery)}">Официальные сайты</a>
+                    <a class="search-link" target="_blank" rel="noopener noreferrer" href="https://www.google.com/search?q=${encodeURIComponent(manualQuery)}">Инструкция PDF</a>
+                    <a class="search-link" target="_blank" rel="noopener noreferrer" href="https://www.google.com/search?q=${encodeURIComponent(query)}">Поиск в Google</a>
+                </div>
+            `;
+        }
+
+        $('modalBody').innerHTML = `
+            <div class="card-title">${esc(row.name)}</div>
+            <div style="color:${state.color};font-weight:800">${state.icon} ${esc(state.title)}</div>
+
+            <div class="muted" style="margin-top:14px">У НАС</div>
+            <div class="value-box">${esc(row.ours || '—')}</div>
+
+            <div class="muted">ОФИЦИАЛЬНОЕ НАЗВАНИЕ</div>
+            <div class="value-box">${esc(row.offOriginalName || row.offName || '—')}</div>
+
+            <div class="muted">ОФИЦИАЛЬНОЕ ЗНАЧЕНИЕ</div>
+            <div class="value-box">${esc(row.off || '—')}</div>
+
+            ${translated && translated !== row.off
+                ? `<div class="muted">ПЕРЕВОД</div><div class="value-box">${esc(translated)}</div>`
+                : ''}
+
+            ${row.code ? `<div class="muted">Код Philips: <b>${esc(row.code)}</b></div>` : ''}
+            ${row.items?.length ? `<div class="muted" style="margin-top:10px">ПРОВЕРКА ПУНКТОВ</div>${renderCompactItems(row)}` : ''}
+            ${proofHtml}
+            ${missingHtml}
+            ${(row.notes || []).map(note => `<div class="muted">${esc(note)}</div>`).join('')}
+            ${searchHtml}
+
+            <div class="actions">
+                <button class="btn primary" id="copyOriginal">Копировать оригинал</button>
+                <button class="btn" id="copyTranslated">Копировать перевод</button>
+                <button class="btn" id="modalClose">Закрыть</button>
+            </div>
+        `;
+
+        $('modal').classList.add('open');
+
+        $('copyOriginal').onclick = () => {
+            copyText(row.off || '');
+            toast('Оригинал скопирован');
+        };
+        $('copyTranslated').onclick = () => {
+            copyText(translated || '');
+            toast('Перевод скопирован');
+        };
+        $('modalClose').onclick = closeDetails;
+    }
+
+    function closeDetails() {
+        $('modal').classList.remove('open');
+    }
+
+    function renderOfficialValue(row) {
+        const value = row.off || '—';
+        const translated = translate(value);
+        if (showTranslation && translated && translated !== value) {
+            return `${esc(translated)}<div class="original">${esc(value)}</div>`;
+        }
+        return esc(value);
+    }
+
+    function renderStats(rows) {
+        const stats = statistics(rows);
+        const activeRows = rows.filter(r => r.local);
+        const confirmed = activeRows.filter(r => r.status === 'ok').length;
+        const contradictions = activeRows.filter(r => r.status === 'diff').length;
+        const unresolved = activeRows.filter(r =>
+            ['unknown', 'partial', 'only_ours', 'ambiguous'].includes(r.status)
+        ).length;
+        const extras = activeRows.reduce((sum, r) => sum + (r.missing?.length || 0), 0);
+
+        const chips = Object.entries(STATUS).map(([key, state]) =>
+            `<button class="chip ${currentFilter === key ? 'selected' : ''}" data-filter="${key}" style="color:${state.color};border-color:${state.color}66">${state.icon} ${esc(state.title)} <b>${stats.counts[key]}</b></button>`
+        ).join('');
+
+        return `
+            <div class="summary-bar">
+                <span style="color:#8de9b6">✓ Подтверждено: ${confirmed}</span>
+                <span style="color:#ff939c">✕ Противоречия: ${contradictions}</span>
+                <span style="color:#ffd28a">? Уточнить: ${unresolved}</span>
+                <span style="color:#8bcfff">+ Дополнительно: ${extras}</span>
+            </div>
+            <div class="progress-text">
+                <span>Полнота проверки: ${stats.checked} из ${stats.total}</span>
+                <span>${stats.coverage}%</span>
+            </div>
+            <div class="progress-track">
+                <div class="progress-value" style="width:${stats.coverage}%"></div>
+            </div>
+            <div class="chips">
+                <button class="chip ${currentFilter === 'all' ? 'selected' : ''}" data-filter="all">Все ${rows.length}</button>
+                <button class="chip ${currentFilter === 'issues' ? 'selected' : ''}" data-filter="issues">Требуют внимания</button>
+                ${chips}
+            </div>
+        `;
+    }
+
+    function filteredRows(rows) {
+        if (currentFilter === 'all') return rows;
+        if (currentFilter === 'issues') return rows.filter(r => r.status !== 'ok');
+        return rows.filter(r => r.status === currentFilter);
+    }
+
+    const DETAILS_ROWS = [];
+
+    function renderTable(rows) {
+        const list = filteredRows(rows);
+        if (!list.length) {
+            return `<div class="empty">В выбранном разделе нет характеристик.</div>`;
+        }
+
+        const html = list.map(row => {
+            const state = STATUS[row.status];
+            const index = DETAILS_ROWS.length;
+            DETAILS_ROWS.push(row);
+
+            const groups = unique([row.group, ...(row.duplicateGroups || [])].filter(Boolean));
+            const metaLine = [groups.join(' · '), row.code].filter(Boolean).join(' · ');
+
+            return `<tr>` +
+                `<td class="field">${esc(row.name)}${metaLine ? `<div class="original">${esc(metaLine)}</div>` : ''}</td>` +
+                `<td>${row.items?.length ? renderCompactItems(row) : esc(row.ours || '—')}</td>` +
+                `<td>${renderOfficialValue(row)}${row.offOriginalName && keyNorm(row.offOriginalName) !== keyNorm(row.name) ? `<div class="original">${esc(row.offOriginalName)}</div>` : ''}</td>` +
+                `<td><button class="status" style="color:${state.color}" data-details="${index}">${state.icon} ${esc(state.title)}</button></td>` +
+                `</tr>`;
+        }).join('');
+
+        return `
+            <div class="table-box">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width:25%">Характеристика</th>
+                            <th style="width:25%">У нас</th>
+                            <th style="width:33%">Официальный сайт</th>
+                            <th style="width:17%">Статус</th>
+                        </tr>
+                    </thead>
+                    <tbody>${html}</tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    function renderOfficialFields(fields) {
+        if (!fields?.length) return '';
+        const rows = fields.map(field =>
+            `<tr>` +
+            `<td>${esc(field.originalName)}${field.group ? `<div class="original">${esc(field.group)}</div>` : ''}</td>` +
+            `<td>${esc(field.canonical)}${!field.id ? `<div class="original">Нет в словаре</div>` : ''}</td>` +
+            `<td>${esc(field.value)}</td>` +
+            `<td>${esc(field.code || '—')}<div class="original">${esc(field.source)}</div></td>` +
+            `</tr>`
+        ).join('');
+
+        return `
+            <details>
+                <summary>Все полученные официальные характеристики (${fields.length})</summary>
+                <div class="table-box">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Оригинал</th>
+                                <th>Распознано как</th>
+                                <th>Значение</th>
+                                <th>Код / источник</th>
+                            </tr>
+                        </thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>
+            </details>
+        `;
+    }
+
+    function renderProduct(product, index) {
+        const official = product.official || {};
+        const brandName = BRANDS[product.brand]?.title || 'Не определён';
+        const manual = getManualUrl(product.brand, product.model);
+
+        let sourceInfo = '';
+        if (official.ok) {
+            const sources = unique(official.fields.map(f => f.source));
+            sourceInfo = `
+                <div class="muted">
+                    Официальных полей: <b>${official.fields.length}</b>
+                    · Распознано: <b>${official.recognized}</b>
+                    · Источник: <b>${esc(sources.join(', '))}</b>
+                    · Загрузка: <b>${official.cacheHit ? 'Кэш' : esc(official.source)}</b>
+                </div>
+                <div class="muted">
+                    Официальная карточка:
+                    <a href="${esc(official.url)}" target="_blank" rel="noopener noreferrer">${esc(official.url)}</a>
+                </div>
+                ${official.secondary?.url
+                    ? `<div class="muted">Второй официальный источник: <a href="${esc(official.secondary.url)}" target="_blank" rel="noopener noreferrer">${esc(new URL(official.secondary.url).hostname)}</a> · Полей: <b>${official.secondary.fields.length}</b></div>`
+                    : ''}
+                ${official.regionConfirmed === false
+                    ? `<div class="warning">Базовая модель совпадает, но региональная модификация не подтверждена.</div>`
+                    : ''}
+            `;
+        }
+
+        const localCount = product.rows.filter(r => r.local).length ||
+            product.specs.filter(s => !SKIP.test(s.name)).length;
+
+        return `
+            <div class="card">
+                <div class="card-title">${esc(product.title)}</div>
+                <div class="muted">
+                    Бренд: <b>${esc(brandName)}</b>
+                    · Модель: <b>${esc(product.model || '—')}</b>
+                    · Наших уникальных полей: <b>${localCount}</b>
+                </div>
+                ${sourceInfo}
+                <div class="urlrow">
+                    <input data-url="${index}" value="${esc(manual)}" placeholder="Точная ссылка на официальную карточку">
+                    <button class="btn primary" data-save-url="${index}">Проверить URL</button>
+                    <button class="btn" data-auto-url="${index}">Автопоиск</button>
+                </div>
+            </div>
+            ${official.ok
+                ? `${renderStats(product.rows)}${renderTable(product.rows)}${renderOfficialFields(official.fields)}`
+                : `<div class="warning">${esc(official.why || 'Не удалось получить характеристики')}</div>`}
+        `;
+    }
+
+    function render() {
+        if (!lastResult) return;
+        DETAILS_ROWS.length = 0;
+
+        const html = lastResult.products
+            .map((product, index) => renderProduct(product, index))
+            .join('');
+
+        setContent(`
+            ${html}
+            <details>
+                <summary>Диагностика и журнал загрузки (${LOG.length})</summary>
+                <div class="log">${esc(LOG.join('\n'))}</div>
+            </details>
+        `);
+
+        shadow.querySelectorAll('[data-filter]').forEach(button => {
+            button.onclick = () => {
+                const scrollTop = $('content').scrollTop;
+                currentFilter = button.dataset.filter;
+                render();
+                $('content').scrollTop = scrollTop;
+            };
+        });
+
+        shadow.querySelectorAll('[data-details]').forEach(button => {
+            button.onclick = () => {
+                const row = DETAILS_ROWS[Number(button.dataset.details)];
+                if (row) showDetails(row);
+            };
+        });
+
+        shadow.querySelectorAll('[data-save-url]').forEach(button => {
+            button.onclick = () => {
+                const index = Number(button.dataset.saveUrl);
+                const product = lastResult.products[index];
+                if (!product.brand || !product.model) {
+                    toast('Сначала необходимо определить модель');
+                    return;
+                }
+                const input = shadow.querySelector(`[data-url="${index}"]`);
+                const url = clean(input.value);
+                if (url && !isOfficialUrl(url, product.brand)) {
+                    toast('Укажите официальный сайт производителя');
+                    return;
+                }
+                setManualUrl(product.brand, product.model, url);
+                runNow();
+            };
+        });
+
+        shadow.querySelectorAll('[data-auto-url]').forEach(button => {
+            button.onclick = () => {
+                const index = Number(button.dataset.autoUrl);
+                const product = lastResult.products[index];
+                setManualUrl(product.brand, product.model, '');
+                runNow();
+            };
+        });
+    }
+
+    function updateFinalStatus() {
+        if (!lastResult?.products?.length) {
+            setStatus('Нет данных', '#ffb547');
+            return;
+        }
+        const failed = lastResult.products.filter(p => !p.official?.ok).length;
+        const rows = lastResult.products.flatMap(p => p.rows);
+        const stats = statistics(rows);
+
+        if (failed === lastResult.products.length) {
+            setStatus('Не проверено', '#ffb547');
+            return;
+        }
+        if (stats.counts.diff > 0) {
+            setStatus(stats.counts.diff + ' расхожд. · ' + stats.coverage + '%', '#ff626c');
+            return;
+        }
+        if (
+            failed ||
+            stats.counts.partial ||
+            stats.coverage < 100 ||
+            stats.counts.unknown ||
+            stats.counts.ambiguous
+        ) {
+            setStatus(
+                'Проверено ' + stats.coverage + '%' + (failed ? ' · ошибок: ' + failed : ''),
+                '#ffb547'
+            );
+            return;
+        }
+        if (!stats.total) {
+            setStatus('Нет полей', '#ffb547');
+            return;
+        }
+        if (stats.counts.only_official > 0) {
+            setStatus('Подтверждено · +' + stats.counts.only_official, '#50b7ff');
+            return;
+        }
+        setStatus('Подтверждено: ' + stats.counts.ok, '#35d58a');
+    }
+
+    /* =========================================================
+       24. ОСНОВНОЙ ЗАПУСК
+    ========================================================= */
+
+    function progress(title, message) {
+        setContent(`
+            <div class="card">
+                <div class="card-title">${esc(title)}</div>
+                <div class="loader"></div>
+                <div class="muted" style="text-align:center">${esc(message)}</div>
+            </div>
+        `);
+    }
+
+    async function runNow() {
+        if (activeJob) {
+            toast('Проверка уже выполняется');
+            return;
+        }
+
+        $('panel').classList.add('open');
+        closeDetails();
+        restoreOriginals();
+
+        LOG.length = 0;
+        lastResult = null;
+        currentFilter = 'all';
+
+        const job = createJob();
+        activeJob = job;
+        setBusy(true);
+        setStatus('Выполняется сверка…', '#ffb547');
+
+        const compareMode = /\/compare(?:\/|$)/i.test(location.pathname);
+        let products = [];
+
+        try {
+            log('[START] version=' + VERSION);
+            log('[PAGE] ' + location.href);
+            log('[MODE] ' + (compareMode ? 'compare' : 'product'));
+
+            if (compareMode) {
+                progress('Страница сравнения', 'Ожидаю загрузку списка товаров…');
+                for (let i = 0; i < 12; i++) {
+                    checkJob(job);
+                    products = parseCompare();
+                    if (products.length) break;
+                    await sleep(600);
+                }
+            } else {
+                products = [parseOurs(document)];
+            }
+
+            if (!products.length) {
+                throw new Error('Товары для проверки не найдены');
+            }
+
+            for (let i = 0; i < products.length; i++) {
+                const product = products[i];
+                product.rows = [];
+                product.brand = detectBrand(product.specs, product.title, product.href);
+                product.model = extractModel(product.brand, product.specs, product.title, product.href);
+
+                const label =
+                    (products.length > 1 ? `${i + 1}/${products.length} · ` : '') +
+                    (product.model || product.title);
+
+                log(
+                    '[PRODUCT] title=' + product.title +
+                    ' brand=' + product.brand +
+                    ' model=' + product.model +
+                    ' local=' + product.specs.length
+                );
+
+                if (job.stopped) {
+                    product.official = { ok: false, why: job.reason };
+                    continue;
+                }
+                if (!product.brand || !product.model) {
+                    product.official = {
+                        ok: false,
+                        why: !product.brand
+                            ? 'Не удалось определить бренд'
+                            : 'Не удалось определить модель'
+                    };
+                    continue;
+                }
+                if (!product.specs.length) {
+                    product.official = {
+                        ok: false,
+                        why: 'На странице не найдены характеристики товара'
+                    };
+                    continue;
+                }
+
+                const manual = getManualUrl(product.brand, product.model);
+
+                try {
+                    progress(label, 'Поиск официальной карточки…');
+                    product.official = await loadOfficial(
+                        product.brand,
+                        product.model,
+                        manual,
+                        job,
+                        message => progress(label, message)
+                    );
+
+                    if (product.official.ok) {
+                        product.rows = buildRows(product.specs, product.official.fields);
+                        applySecondaryEvidence(product.rows, product.official);
+
+                        const stats = statistics(product.rows);
+                        log(
+                            '[COMPARISON] model=' + product.model +
+                            ' coverage=' + stats.coverage +
+                            '% counts=' + JSON.stringify(stats.counts)
+                        );
+                    } else {
+                        log('[RESULT ERROR] ' + product.official.why);
+                    }
+                } catch (e) {
+                    product.official = { ok: false, why: String(e.message || e) };
+                    log('[PRODUCT ERROR] ' + String(e.stack || e));
+                }
+            }
+
+            lastResult = { compareMode, products };
+
+            for (const product of products) {
+                if (product.official?.ok) highlightRows(product.rows);
+            }
+
+            log('[FINISHED] duration=' + ((Date.now() - job.started) / 1000).toFixed(1) + 's');
+            render();
+            updateFinalStatus();
+        } catch (e) {
+            log('[RUN ERROR] ' + String(e.stack || e));
+            setContent(`
+                <div class="warning">${esc(e.message || e)}</div>
+                <details open>
+                    <summary>Диагностика</summary>
+                    <div class="log">${esc(LOG.join('\n'))}</div>
+                </details>
+            `);
+            setStatus('Ошибка проверки', '#ff626c');
+        } finally {
+            clearTimeout(job.timer);
+            for (const abort of [...job.handles]) {
+                try { abort(); } catch {}
+            }
+            job.handles.clear();
+            activeJob = null;
+            setBusy(false);
+        }
+    }
+
+    /* =========================================================
+       25. ОБРАБОТЧИКИ И ИНИЦИАЛИЗАЦИЯ
+    ========================================================= */
+
+    $('toggle').onclick = () => $('panel').classList.toggle('open');
+    $('close').onclick = () => $('panel').classList.remove('open');
+    $('run').onclick = runNow;
+    $('rerun').onclick = runNow;
+
+    $('stop').onclick = () => {
+        if (activeJob) {
+            stopJob(activeJob);
+            toast('Проверка остановлена');
+        }
+    };
+
+    $('translate').onclick = () => {
+        showTranslation = !showTranslation;
+        GM_setValue('pt361_translation', showTranslation);
+        syncSettings();
+        if (lastResult && !activeJob) render();
+        toast(showTranslation ? 'Перевод включён' : 'Перевод выключен');
+    };
+
+    $('reader').onclick = () => {
+        useReader = !useReader;
+        GM_setValue('pt361_reader', useReader);
+        syncSettings();
+        toast(useReader ? 'Reader включён' : 'Reader выключен');
+    };
+
+    $('csv').onclick = exportCsv;
+    $('json').onclick = exportJson;
+
+    $('copylog').onclick = () => {
+        copyText(diagnostics());
+        toast('Диагностика скопирована');
+    };
+
+    $('clear').onclick = () => {
+        if (activeJob) return;
+        const removed = clearCache();
+        toast('Удалено записей кэша: ' + removed);
+        runNow();
+    };
+
+    $('modal').addEventListener('click', event => {
+        if (event.target === $('modal')) closeDetails();
+    });
+
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') closeDetails();
+    });
+
+    function init() {
+        syncSettings();
+
+        setContent(`
+            <div class="card">
+                <div class="card-title">Philips-TV Spec Checker PRO</div>
+                <div class="muted">
+                    Версия: <b>${VERSION}</b><br>
+                    Основной производитель: <b>Philips</b> (Samsung, LG, TCL — базово).
+                </div>
+                <div class="success">Готов к проверке характеристик.</div>
+                <div class="muted">
+                    Откройте карточку телевизора и нажмите «Запустить».
+                    Скрипт проверит соответствие ваших характеристик официальным данным,
+                    включая логические подтверждения (например, «HDMI: Есть» при наличии портов)
+                    и уточнение по второму официальному сайту Philips.
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-title">Обозначения</div>
+                ${Object.values(STATUS).map(state =>
+                    `<div style="color:${state.color};margin:6px 0;font-weight:600">${state.icon} ${esc(state.title)}</div>`
+                ).join('')}ф
+            </div>
+        `);
+
+        try {
+            GM_registerMenuCommand('Сверить характеристики телевизора', runNow);
+            GM_registerMenuCommand('Очистить кэш сверки', () => {
+                if (activeJob) return;
+                toast('Кэш очищен: ' + clearCache() + ' записей');
+            });
+            GM_registerMenuCommand('Убрать подсветку характеристик', () => {
+                restoreOriginals();
+                toast('Подсветка удалена');
+            });
+            GM_registerMenuCommand('Скопировать диагностику', () => {
+                copyText(diagnostics());
+                toast('Диагностика скопирована');
+            });
+        } catch (e) {
+            log('[MENU ERROR] ' + e);
+        }
+
+        setStatus('Сверка TV v' + VERSION, '#5991a6');
+        log('[INIT] Philips-TV Checker ' + VERSION);
+    }
+
+    init();
 })();
