@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Omoikiri: сверка характеристик (moikishop ↔ omoikiri.ru)
 // @namespace    moikishop.omoikiri.spec-checker
-// @version      1.5.0
+// @version      1.6.0
 // @description  Сверяет характеристики moikishop.ru с omoikiri.ru: мойки, смесители, комплекты, измельчители, аксессуары. Карточка + /compare/. Подсветка каждой ячейки, попап со значением оф. сайта, CSV.
 // @author       internal
 // @match        https://moikishop.ru/*
@@ -21,7 +21,7 @@
 (function () {
 'use strict';
 
-const SCRIPT_VERSION = '1.5.0';
+const SCRIPT_VERSION = '1.6.0';
 const OFF_ORIGIN = 'https://omoikiri.ru';
 const FETCH_TIMEOUT = 20000;
 const OVERALL_TIMEOUT = 90000;
@@ -492,6 +492,38 @@ function numberedModel(value) {
   const base = m[1] + (m[2] ? ' ' + m[2] : '');
   return { base, code, allowUI: !m[2] };
 }
+// Store API возвращает и самостоятельные товары, и цветовые варианты.
+// Фильтр type=variation исключил бы товары с собственным артикулом.
+const skuRetryAfter = new Map();
+async function productBySku(article, onProgress, attempts) {
+  if (!/^\d{7}$/.test(article)) return null;
+  const key = 'store-sku:' + article;
+  if (skuRetryAfter.get(article) > Date.now()) return null;
+  const cached = cacheGet(key);
+  if (cached) return cached;
+  if (onProgress) onProgress('Поиск по артикулу ' + article + ' на omoikiri.ru…');
+  try {
+    const res = await gmFetch(OFF_ORIGIN + '/wp-json/wc/store/v1/products?sku=' + article, 6500);
+    if (res.status !== 200 || new URL(res.finalUrl || OFF_ORIGIN).origin !== OFF_ORIGIN)
+      throw new Error('HTTP ' + res.status);
+    const rows = JSON.parse(res.responseText);
+    const hits = rows.filter(p => String(p?.sku) === article);
+    if (hits.length !== 1) throw new Error('точных совпадений: ' + hits.length);
+    const p = hits[0];
+    const u = new URL(p.permalink);
+    const color = (u.searchParams.get('attribute_pa_color') || '').toLowerCase();
+    if (u.origin !== OFF_ORIGIN || !/^\/product\/[^/]+\/?$/.test(u.pathname) ||
+        (color && !/^[a-z0-9_-]+$/.test(color))) throw new Error('неверная ссылка');
+    const hit = { url: OFF_ORIGIN + u.pathname.replace(/\/$/, ''), color, sku: String(p.sku) };
+    cacheSet(key, hit);
+    return hit;
+  } catch (err) {
+    skuRetryAfter.set(article, Date.now() + 60000);
+    attempts.push({ u: 'Артикул ' + article, r: 'Store API: ' + err.message });
+    return null;
+  }
+}
+
 async function loadOfficial(model, slug, onProgress, article = '') {
   const attempts = [];
   // Магазин сокращает 86-U/I до 86-u в адресе. Учитываем обе записи.
@@ -523,13 +555,14 @@ async function loadOfficial(model, slug, onProgress, article = '') {
   if (model) queries.push(model.toLowerCase().replace(/[ \/]+/g, '-'));
   const uniq = [...new Set(queries.filter(q => q && q.length >= 2))];
   // Артикулы ранее загруженных вариантов можно искать без обращения к поиску сайта.
+  const store = await productBySku(article, onProgress, attempts);
   const indexed = article && cacheGet('article:' + article);
   const direct = side ? OFF_ORIGIN + '/product/' + side.base.replace(/ +/g, '-') : '';
   const seen = new Set();
   // Сначала точный адрес модели. При отсутствии карточки используем штатный поиск.
   const uiUrl = side?.allowUI ? direct + '-u-i' : '';
   const preferUI = uiUrl && side.base.startsWith('torishima ');
-  const directUrls = [...new Set([indexed, ...(preferUI ? [uiUrl, direct] : [direct, uiUrl])].filter(Boolean))];
+  const directUrls = [...new Set([store?.url, indexed, ...(preferUI ? [uiUrl, direct] : [direct, uiUrl])].filter(Boolean))];
   for (const q of [...directUrls.map(url => ({ url })), ...uniq]) {
     let cands = [];
     if (typeof q === 'object') {
@@ -571,8 +604,26 @@ async function loadOfficial(model, slug, onProgress, article = '') {
       const titleKey = normKey(data.title.replace(/^мойка\s+/i, '').replace(/\s*-p\s*$/i, ''));
       const skuHit = !!article && (data.variants.some(v => v.sku === article && (!code || code === v.code)) ||
         (!data.variants.length && data.colors.length <= 1 && data.sku === article));
+      const apiHit = store?.url === c.url;
+      const variant = apiHit && data.variants.find(v => v.sku === article && v.code);
+      const officialCode = apiHit && (store.color || variant?.code || '');
+      // Не подменять явно заданный размер, сторону крыла или цвет при ошибке в артикуле.
+      if (apiHit) {
+        const dimsOf = s => (s.match(/\d+/g) || []).join('-');
+        const wingOf = s => dehy(s).toLowerCase().match(/\b([lr])\b/)?.[1];
+        if ((side && dimsOf(side.base) && dimsOf(data.title) && dimsOf(side.base) !== dimsOf(data.title)) ||
+            (directional && wingOf(directional.base) && wingOf(data.title) && wingOf(directional.base) !== wingOf(data.title)) ||
+            (officialCode && code && officialCode !== code) ||
+            (store.color && variant && store.color !== variant.code) ||
+            (!officialCode && data.colors.length > 1) ||
+            (officialCode && data.variants.some(v => v.code === officialCode) && !variant) ||
+            (!data.variants.length && data.colors.length <= 1 && data.sku && data.sku !== article && !store.color)) {
+          attempts.push({ u: short, r: 'артикул противоречит исполнению или цвет не определён' });
+          continue;
+        }
+      }
       const articleLookup = q === article || (typeof q === 'object' && q.url === indexed && q.url !== direct && q.url !== uiUrl);
-      if (articleLookup && !skuHit) {
+      if (!apiHit && articleLookup && !skuHit) {
         seen.delete(c.url);
         attempts.push({ u: short, r: 'артикул не подтверждён' });
         continue;
@@ -582,7 +633,7 @@ async function loadOfficial(model, slug, onProgress, article = '') {
         data.colors.some(c => titleKey === key + normKey(c.code));
       const uiMatch = uiUrl && matchesBase(wanted + 'UI');
       const exactBase = matchesBase(wanted) || (uiMatch && (preferUI || skuHit || !article));
-      if (side ? !exactBase : core && pageCore && pageCore !== core && pageKey.indexOf(core) !== 0) {
+      if (!apiHit && (side ? !exactBase : core && pageCore && pageCore !== core && pageKey.indexOf(core) !== 0)) {
         attempts.push({ u: short, r: 'другая модель: ' + data.title });
         continue;
       }
@@ -592,8 +643,12 @@ async function loadOfficial(model, slug, onProgress, article = '') {
       for (const v of data.variants) {
         if (/^\d{7}$/.test(v.sku) && v.code) cacheSet('article:' + v.sku, c.url);
       }
-      data = selectVariant(data, code, article);
-      if (side && code && !data.colors.length) {
+      data = selectVariant(data, officialCode || code, article);
+      if (apiHit) {
+        data.sku = store.sku;
+        if (officialCode || (side && code && !data.colors.length))
+          data.url = c.url + '?attribute_pa_color=' + encodeURIComponent(officialCode || code);
+      } else if (side && code && !data.colors.length) {
         data.url = c.url + '?attribute_pa_color=' + encodeURIComponent(code);
         if (!skuHit) data.sku = '';
       }
