@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Omoikiri: сверка характеристик (moikishop ↔ omoikiri.ru)
 // @namespace    moikishop.omoikiri.spec-checker
-// @version      1.4.0
+// @version      1.5.0
 // @description  Сверяет характеристики moikishop.ru с omoikiri.ru: мойки, смесители, комплекты, измельчители, аксессуары. Карточка + /compare/. Подсветка каждой ячейки, попап со значением оф. сайта, CSV.
 // @author       internal
 // @match        https://moikishop.ru/*
@@ -21,7 +21,7 @@
 (function () {
 'use strict';
 
-const SCRIPT_VERSION = '1.4.0';
+const SCRIPT_VERSION = '1.5.0';
 const OFF_ORIGIN = 'https://omoikiri.ru';
 const FETCH_TIMEOUT = 20000;
 const OVERALL_TIMEOUT = 90000;
@@ -103,6 +103,7 @@ const SPEC_FIELDS = [
 
 const COLOR_CODES = {
   in: 'нержавеющая сталь', be: 'ваниль', ma: 'марципан', mo: 'мокко', wh: 'белый',
+  gb: 'графит', bl: 'черный', 'wh-glossy': 'белый глянцевый',
   cn: 'canyon', gm: 'вороненая сталь', c: 'хром', bn: 'нержавеющая сталь', ab: 'античная латунь',
   dc: 'темный шоколад', gr: 'leningrad grey', az: 'azur blue', oc: 'ocean',
   mi: 'мятный', ol: 'olive', r: 'красный', bk: 'черный', sg: 'графит',
@@ -274,6 +275,8 @@ function splitSetSlug(slug) {
   return [slug];
 }
 function colorCodeOf(model) {
+  const finish = String(model || '').match(/[ -]([a-z]{1,4})[ -](glossy|matte?)$/i);
+  if (finish) return finish.slice(1).join('-').toLowerCase();
   const m = String(model || '').match(/[ \-]([A-Za-z]{1,4})$/);
   if (m && COLOR_CODES[m[1].toLowerCase()]) return m[1].toLowerCase();
   const m2 = String(model || '').match(/[ \-]([A-Za-z]{1,4})-[A-Za-z]{1,2}$/);
@@ -282,6 +285,8 @@ function colorCodeOf(model) {
 }
 function stripColorSuffix(model) {
   const base = String(model || '').trim();
+  const finish = colorCodeOf(base);
+  if (finish.includes('-')) return base.slice(0, -finish.length - 1);
   const m = base.match(/[ \-]([A-Za-z]{1,4})$/);
   if (m && COLOR_CODES[m[1].toLowerCase()]) return base.slice(0, m.index);
   const m2 = base.match(/[ \-]([A-Za-z]{1,4})-[A-Za-z]{1,2}$/);
@@ -412,6 +417,7 @@ async function fetchRetry(url, tries) {
       const r = await gmFetch(url);
       if (r && (r.status === 200 || r.status === 0) && (r.responseText || '').length > 500) return r;
       err = new Error('http ' + (r && r.status));
+      if (r && r.status === 404) break;
     } catch (e) { err = e; }
     await sleep(700);
   }
@@ -419,14 +425,14 @@ async function fetchRetry(url, tries) {
 }
 function cacheGet(key) {
   try {
-    const raw = GM_getValue('omk_v14_' + key, '');
+    const raw = GM_getValue('omk_v15_' + key, '');
     if (!raw) return null;
     const obj = JSON.parse(raw);
     if (Date.now() - obj.t > CACHE_TTL) return null;
     return obj.d;
   } catch (e) { return null; }
 }
-function cacheSet(key, data) { try { GM_setValue('omk_v14_' + key, JSON.stringify({ t: Date.now(), d: data })); } catch (e) {} }
+function cacheSet(key, data) { try { GM_setValue('omk_v15_' + key, JSON.stringify({ t: Date.now(), d: data })); } catch (e) {} }
 function searchLinks(doc) {
   const out = [];
   doc.querySelectorAll('ul.products li.product a[href], a.woocommerce-LoopProduct-link[href]').forEach(a => {
@@ -476,14 +482,26 @@ function uiSink(value) {
   if (!m || (!m[2] && !/^kinaru(?: pro)? \d+$/.test(m[1]))) return null;
   return { base: m[1] + ' u i', code: m[3] || '' };
 }
+// Дубли серии встречаются в адресах магазина (omishima-omishima).
+// Сохраняем буквенные индексы и номера чаш, например 41A и 86-2.
+function numberedModel(value) {
+  const s = dehy(value).toLowerCase().replace(/^([a-z]+) \1 /, '$1 ');
+  const m = s.match(/^([a-z]+(?: [a-z]+)* \d{2,3}[a-z]?(?: \d+)?)(?: (u i|u|i))? ([a-z]{1,4})(?: (glossy|matte?))?$/);
+  if (!m || (!m[4] && !COLOR_CODES[m[3]]) || (m[3] === 'r' && !m[2])) return null;
+  const code = m[3] + (m[4] ? '-' + m[4] : '');
+  const base = m[1] + (m[2] ? ' ' + m[2] : '');
+  return { base, code, allowUI: !m[2] };
+}
 async function loadOfficial(model, slug, onProgress, article = '') {
   const attempts = [];
   // Магазин сокращает 86-U/I до 86-u в адресе. Учитываем обе записи.
   const mount = uiSink(model) || uiSink(slug);
   const byTitle = directionalSink(model);
   const bySlug = directionalSink(slug);
-  const side = mount || (byTitle?.code ? byTitle : bySlug?.code ? bySlug :
-    (/krylo-(sleva|sprava)/i.test(slug) ? bySlug : null));
+  const directional = byTitle?.code ? byTitle : bySlug?.code ? bySlug :
+    (/krylo-(sleva|sprava)/i.test(slug) ? bySlug : null);
+  const numbered = numberedModel(slug) || numberedModel(model);
+  const side = mount || directional || numbered;
   const wanted = normKey(side ? side.base : model);
   const core = side ? wanted : modelCore(model);
   const code = side ? side.code : colorCodeOf(model);
@@ -509,7 +527,9 @@ async function loadOfficial(model, slug, onProgress, article = '') {
   const direct = side ? OFF_ORIGIN + '/product/' + side.base.replace(/ +/g, '-') : '';
   const seen = new Set();
   // Сначала точный адрес модели. При отсутствии карточки используем штатный поиск.
-  const directUrls = [...new Set([indexed, direct].filter(Boolean))];
+  const uiUrl = side?.allowUI ? direct + '-u-i' : '';
+  const preferUI = uiUrl && side.base.startsWith('torishima ');
+  const directUrls = [...new Set([indexed, ...(preferUI ? [uiUrl, direct] : [direct, uiUrl])].filter(Boolean))];
   for (const q of [...directUrls.map(url => ({ url })), ...uniq]) {
     let cands = [];
     if (typeof q === 'object') {
@@ -551,15 +571,17 @@ async function loadOfficial(model, slug, onProgress, article = '') {
       const titleKey = normKey(data.title.replace(/^мойка\s+/i, '').replace(/\s*-p\s*$/i, ''));
       const skuHit = !!article && (data.variants.some(v => v.sku === article && (!code || code === v.code)) ||
         (!data.variants.length && data.colors.length <= 1 && data.sku === article));
-      const articleLookup = q === article || (typeof q === 'object' && q.url === indexed && q.url !== direct);
+      const articleLookup = q === article || (typeof q === 'object' && q.url === indexed && q.url !== direct && q.url !== uiUrl);
       if (articleLookup && !skuHit) {
         seen.delete(c.url);
         attempts.push({ u: short, r: 'артикул не подтверждён' });
         continue;
       }
       // У общей карточки в заголовке бывает цвет по умолчанию.
-      const exactBase = titleKey === wanted || (code && titleKey === wanted + code.toUpperCase()) ||
-        data.colors.some(c => titleKey === wanted + normKey(c.code));
+      const matchesBase = key => titleKey === key || (code && titleKey === key + normKey(code)) ||
+        data.colors.some(c => titleKey === key + normKey(c.code));
+      const uiMatch = uiUrl && matchesBase(wanted + 'UI');
+      const exactBase = matchesBase(wanted) || (uiMatch && (preferUI || skuHit || !article));
       if (side ? !exactBase : core && pageCore && pageCore !== core && pageKey.indexOf(core) !== 0) {
         attempts.push({ u: short, r: 'другая модель: ' + data.title });
         continue;
@@ -575,7 +597,7 @@ async function loadOfficial(model, slug, onProgress, article = '') {
         data.url = c.url + '?attribute_pa_color=' + encodeURIComponent(code);
         if (!skuHit) data.sku = '';
       }
-      data.model = side ? side.base : model || slug;
+      data.model = side ? side.base + (uiMatch ? ' u i' : '') : model || slug;
       return { found: true, data, url: data.url, title: data.title, attempts, model: model || slug };
     }
     if (seen.size >= MAX_CANDIDATES) break;
