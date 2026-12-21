@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Omoikiri: сверка характеристик (moikishop ↔ omoikiri.ru)
 // @namespace    moikishop.omoikiri.spec-checker
-// @version      1.3.0
+// @version      1.4.0
 // @description  Сверяет характеристики moikishop.ru с omoikiri.ru: мойки, смесители, комплекты, измельчители, аксессуары. Карточка + /compare/. Подсветка каждой ячейки, попап со значением оф. сайта, CSV.
 // @author       internal
 // @match        https://moikishop.ru/*
@@ -21,7 +21,7 @@
 (function () {
 'use strict';
 
-const SCRIPT_VERSION = '1.3.0';
+const SCRIPT_VERSION = '1.4.0';
 const OFF_ORIGIN = 'https://omoikiri.ru';
 const FETCH_TIMEOUT = 20000;
 const OVERALL_TIMEOUT = 90000;
@@ -103,13 +103,13 @@ const SPEC_FIELDS = [
 
 const COLOR_CODES = {
   in: 'нержавеющая сталь', be: 'ваниль', ma: 'марципан', mo: 'мокко', wh: 'белый',
-  gm: 'вороненая сталь', c: 'хром', bn: 'нержавеющая сталь', ab: 'античная латунь',
+  cn: 'canyon', gm: 'вороненая сталь', c: 'хром', bn: 'нержавеющая сталь', ab: 'античная латунь',
   dc: 'темный шоколад', gr: 'leningrad grey', az: 'azur blue', oc: 'ocean',
   mi: 'мятный', ol: 'olive', r: 'красный', bk: 'черный', sg: 'графит',
   ch: 'хром', pk: 'пастила', bg: 'бежевый', lg: 'leningrad grey', wg: 'wind green'
 };
 const FAUCET_SERIES = ['tateyama', 'umi', 'shinagawa', 'nagano', 'karatsu', 'asakawa', 'akisame', 'tovada', 'kashiogawa', 'akegata', 'kitagawa', 'asida', 'omi', 'june', 'nagare', 'kinaru', 'sintesi', 'omishima'];
-const COLOR_WORDS = new Set(['leningrad', 'grey', 'gray', 'azur', 'blue', 'olive', 'ocean', 'white', 'black', 'green', 'wind', 'espresso', 'toscana', 'sicilian', 'lemon', 'indigo', 'royal', 'platinum', 'graphite', 'vanilla', 'beige', 'marzipan', 'mocha', 'chrome', 'purple', 'orange', 'red']);
+const COLOR_WORDS = new Set(['canyon', 'leningrad', 'grey', 'gray', 'azur', 'blue', 'olive', 'ocean', 'white', 'black', 'green', 'wind', 'espresso', 'toscana', 'sicilian', 'lemon', 'indigo', 'royal', 'platinum', 'graphite', 'vanilla', 'beige', 'marzipan', 'mocha', 'chrome', 'purple', 'orange', 'red']);
 const COLOR_PHRASES = ['leningrad grey', 'azur blue', 'wind green', 'sicilian lemon', 'indigo blue', 'royal green'];
 
 /* ============================================================
@@ -209,7 +209,7 @@ function trimColorWords(tokens) {
     const last2 = t.slice(-2).join(' ').toLowerCase();
     if (COLOR_PHRASES.includes(last2)) { t = t.slice(0, -2); continue; }
     const last = t[t.length - 1].toLowerCase().replace(/,$/, '');
-    if (/^[a-z]/.test(t[t.length - 1]) && COLOR_WORDS.has(last)) { t = t.slice(0, -1); continue; }
+    if ((last === 'canyon' || /^[a-z]/.test(t[t.length - 1])) && COLOR_WORDS.has(last)) { t = t.slice(0, -1); continue; }
     break;
   }
   return t;
@@ -381,7 +381,7 @@ function parseOfficialHtml(html, url) {
     c.querySelectorAll('.current_color,.painted,span').forEach(n => n.remove());
     data.title = c.textContent.replace(/\s+/g, ' ').trim();
   }
-  if (!data.title) data.title = (doc.title || '').replace(/\s*-\s*OMOIKIRI.*$/i, '').trim();
+  if (!data.title || /^-p$/i.test(data.title)) data.title = (doc.title || '').replace(/\s*-\s*OMOIKIRI.*$/i, '').trim();
   return data;
 }
 
@@ -419,14 +419,14 @@ async function fetchRetry(url, tries) {
 }
 function cacheGet(key) {
   try {
-    const raw = GM_getValue('omk_v13_' + key, '');
+    const raw = GM_getValue('omk_v14_' + key, '');
     if (!raw) return null;
     const obj = JSON.parse(raw);
     if (Date.now() - obj.t > CACHE_TTL) return null;
     return obj.d;
   } catch (e) { return null; }
 }
-function cacheSet(key, data) { try { GM_setValue('omk_v13_' + key, JSON.stringify({ t: Date.now(), d: data })); } catch (e) {} }
+function cacheSet(key, data) { try { GM_setValue('omk_v14_' + key, JSON.stringify({ t: Date.now(), d: data })); } catch (e) {} }
 function searchLinks(doc) {
   const out = [];
   doc.querySelectorAll('ul.products li.product a[href], a.woocommerce-LoopProduct-link[href]').forEach(a => {
@@ -470,12 +470,20 @@ function selectVariant(raw, code, article) {
   data.colorCode = code;
   return data;
 }
+function uiSink(value) {
+  const s = dehy(value).toLowerCase().replace(/ canyon$/, '');
+  const m = s.match(/^([a-z][a-z0-9 ]* \d{2,3}) u( i)?(?: ([a-z]{1,4}))?$/);
+  if (!m || (!m[2] && !/^kinaru(?: pro)? \d+$/.test(m[1]))) return null;
+  return { base: m[1] + ' u i', code: m[3] || '' };
+}
 async function loadOfficial(model, slug, onProgress, article = '') {
   const attempts = [];
+  // Магазин сокращает 86-U/I до 86-u в адресе. Учитываем обе записи.
+  const mount = uiSink(model) || uiSink(slug);
   const byTitle = directionalSink(model);
   const bySlug = directionalSink(slug);
-  const side = byTitle?.code ? byTitle : bySlug?.code ? bySlug :
-    (/krylo-(sleva|sprava)/i.test(slug) ? bySlug : null);
+  const side = mount || (byTitle?.code ? byTitle : bySlug?.code ? bySlug :
+    (/krylo-(sleva|sprava)/i.test(slug) ? bySlug : null));
   const wanted = normKey(side ? side.base : model);
   const core = side ? wanted : modelCore(model);
   const code = side ? side.code : colorCodeOf(model);
@@ -484,6 +492,7 @@ async function loadOfficial(model, slug, onProgress, article = '') {
   const queries = [];
   const stripped = side ? side.base : stripColorSuffix(model || slug || '');
   if (stripped) queries.push(dehy(stripped));
+  if (article) queries.push(article);
   if (model) {
     queries.push(dehy(model));
     queries.push(model.replace(/\//g, ' '));
@@ -495,13 +504,16 @@ async function loadOfficial(model, slug, onProgress, article = '') {
   }
   if (model) queries.push(model.toLowerCase().replace(/[ \/]+/g, '-'));
   const uniq = [...new Set(queries.filter(q => q && q.length >= 2))];
+  // Артикулы ранее загруженных вариантов можно искать без обращения к поиску сайта.
+  const indexed = article && cacheGet('article:' + article);
   const direct = side ? OFF_ORIGIN + '/product/' + side.base.replace(/ +/g, '-') : '';
   const seen = new Set();
   // Сначала точный адрес модели. При отсутствии карточки используем штатный поиск.
-  for (const q of direct ? [null, ...uniq] : uniq) {
+  const directUrls = [...new Set([indexed, direct].filter(Boolean))];
+  for (const q of [...directUrls.map(url => ({ url })), ...uniq]) {
     let cands = [];
-    if (q === null) {
-      cands.push({ url: direct, title: side.base });
+    if (typeof q === 'object') {
+      cands.push({ url: q.url, title: stripped });
     } else {
       if (onProgress) onProgress('Поиск на omoikiri.ru: «' + q + '»');
       try {
@@ -521,7 +533,7 @@ async function loadOfficial(model, slug, onProgress, article = '') {
       const sb = (kb === wanted ? 2 : (core && kb.indexOf(core) === 0 ? 1 : 0));
       return sb - sa;
     });
-    for (let i = 0; i < cands.length && seen.size < MAX_CANDIDATES; i++) {
+    for (let i = 0; i < Math.min(cands.length, MAX_CANDIDATES) && seen.size < MAX_CANDIDATES; i++) {
       const c = cands[i];
       seen.add(c.url);
       const short = c.url.replace(OFF_ORIGIN, '');
@@ -531,24 +543,37 @@ async function loadOfficial(model, slug, onProgress, article = '') {
         try {
           const res = await fetchRetry(c.url);
           data = parseOfficialHtml(res.responseText || '', c.url);
-          cacheSet(c.url, data);
+          if (data.title && (Object.keys(data.specs).length || data.dims)) cacheSet(c.url, data);
         } catch (e) { attempts.push({ u: short, r: 'ошибка: ' + (e.message || e) }); continue; }
       } else { attempts.push({ u: short, r: 'из кэша' }); }
       const pageKey = normKey(data.title);
       const pageCore = modelCore(data.title);
       const titleKey = normKey(data.title.replace(/^мойка\s+/i, '').replace(/\s*-p\s*$/i, ''));
-      if (side ? !(titleKey === wanted || (code && titleKey === wanted + code.toUpperCase()))
-               : core && pageCore && pageCore !== core && pageKey.indexOf(core) !== 0) {
+      const skuHit = !!article && (data.variants.some(v => v.sku === article && (!code || code === v.code)) ||
+        (!data.variants.length && data.colors.length <= 1 && data.sku === article));
+      const articleLookup = q === article || (typeof q === 'object' && q.url === indexed && q.url !== direct);
+      if (articleLookup && !skuHit) {
+        seen.delete(c.url);
+        attempts.push({ u: short, r: 'артикул не подтверждён' });
+        continue;
+      }
+      // У общей карточки в заголовке бывает цвет по умолчанию.
+      const exactBase = titleKey === wanted || (code && titleKey === wanted + code.toUpperCase()) ||
+        data.colors.some(c => titleKey === wanted + normKey(c.code));
+      if (side ? !exactBase : core && pageCore && pageCore !== core && pageKey.indexOf(core) !== 0) {
         attempts.push({ u: short, r: 'другая модель: ' + data.title });
         continue;
       }
       const fields = Object.keys(data.specs).length + (data.dims ? 3 : 0) + data.mounts.length;
       attempts.push({ u: short, r: 'полей: ' + fields + ', цветов: ' + data.colors.length });
       if (fields < 2) continue;
+      for (const v of data.variants) {
+        if (/^\d{7}$/.test(v.sku) && v.code) cacheSet('article:' + v.sku, c.url);
+      }
       data = selectVariant(data, code, article);
       if (side && code && !data.colors.length) {
         data.url = c.url + '?attribute_pa_color=' + encodeURIComponent(code);
-        data.sku = '';
+        if (!skuHit) data.sku = '';
       }
       data.model = side ? side.base : model || slug;
       return { found: true, data, url: data.url, title: data.title, attempts, model: model || slug };
@@ -996,6 +1021,7 @@ async function runProduct() {
   const isSet = /\/complects\//.test(location.pathname) || /^комплект/i.test(title);
   let models = modelsFromTitle(title);
   const slug = modelFromSlug(location.pathname);
+  if (!isSet && uiSink(slug) && !models.some(uiSink)) models = [slug];
   if (!models.length && slug) models = isSet ? splitSetSlug(slug) : [slug];
   if (isSet && models.length === 1 && slug) {
     const parts = splitSetSlug(slug);
@@ -1062,7 +1088,8 @@ function parseCompare() {
     let slug = '';
     try { slug = modelFromSlug(new URL(href, location.origin).pathname); } catch (e) {}
     const isSet = /\/complects\//.test(href);
-    const models = slug ? (isSet ? splitSetSlug(slug) : [slug]) : modelsFromTitle(title);
+    const uiTitle = !isSet && modelsFromTitle(title).find(uiSink);
+    const models = uiTitle ? [uiTitle] : slug ? (isSet ? splitSetSlug(slug) : [slug]) : modelsFromTitle(title);
     products.push({ href, title, slug, isSet, model: models[0] || '', models, specs: {} });
   });
   const N = products.length;
