@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Omoikiri: сверка характеристик (moikishop ↔ omoikiri.ru)
 // @namespace    moikishop.omoikiri.spec-checker
-// @version      1.6.0
+// @version      1.6.1
 // @description  Сверяет характеристики moikishop.ru с omoikiri.ru: мойки, смесители, комплекты, измельчители, аксессуары. Карточка + /compare/. Подсветка каждой ячейки, попап со значением оф. сайта, CSV.
 // @author       internal
 // @match        https://moikishop.ru/*
@@ -21,7 +21,7 @@
 (function () {
 'use strict';
 
-const SCRIPT_VERSION = '1.6.0';
+const SCRIPT_VERSION = '1.6.1';
 const OFF_ORIGIN = 'https://omoikiri.ru';
 const FETCH_TIMEOUT = 20000;
 const OVERALL_TIMEOUT = 90000;
@@ -274,7 +274,16 @@ function splitSetSlug(slug) {
   }
   return [slug];
 }
+// WH-U Glossy и U-WH-glyantsevyy-glossy обозначают одно исполнение.
+// U относится к модели, а WH Glossy — к цвету.
+function normalizeFinish(value) {
+  return String(value || '').trim()
+    .replace(/[ -]glyantsev(?:yy|y|iy)[ -]glossy$/i, '-glossy')
+    .replace(/[ -]matov(?:yy|y|iy)[ -](matte?)$/i, '-$1')
+    .replace(/(\d[a-z]?)[ -]([a-z]{2,4})[ -](u|i)[ -](glossy|matte?)$/i, '$1-$3 $2-$4');
+}
 function colorCodeOf(model) {
+  model = normalizeFinish(model);
   const finish = String(model || '').match(/[ -]([a-z]{1,4})[ -](glossy|matte?)$/i);
   if (finish) return finish.slice(1).join('-').toLowerCase();
   const m = String(model || '').match(/[ \-]([A-Za-z]{1,4})$/);
@@ -284,7 +293,7 @@ function colorCodeOf(model) {
   return '';
 }
 function stripColorSuffix(model) {
-  const base = String(model || '').trim();
+  const base = normalizeFinish(model);
   const finish = colorCodeOf(base);
   if (finish.includes('-')) return base.slice(0, -finish.length - 1);
   const m = base.match(/[ \-]([A-Za-z]{1,4})$/);
@@ -485,7 +494,7 @@ function uiSink(value) {
 // Дубли серии встречаются в адресах магазина (omishima-omishima).
 // Сохраняем буквенные индексы и номера чаш, например 41A и 86-2.
 function numberedModel(value) {
-  const s = dehy(value).toLowerCase().replace(/^([a-z]+) \1 /, '$1 ');
+  const s = dehy(normalizeFinish(value)).toLowerCase().replace(/^([a-z]+) \1 /, '$1 ');
   const m = s.match(/^([a-z]+(?: [a-z]+)* \d{2,3}[a-z]?(?: \d+)?)(?: (u i|u|i))? ([a-z]{1,4})(?: (glossy|matte?))?$/);
   if (!m || (!m[4] && !COLOR_CODES[m[3]]) || (m[3] === 'r' && !m[2])) return null;
   const code = m[3] + (m[4] ? '-' + m[4] : '');
