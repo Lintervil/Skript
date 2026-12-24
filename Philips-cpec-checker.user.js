@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      3.7.1
+// @version      3.8.0
 // @description  Сверка телевизоров Philips, Samsung, LG и TCL: Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -43,10 +43,10 @@
        01. НАСТРОЙКИ
     ========================================================= */
 
-    const VERSION = '3.7.1';
+    const VERSION = '3.8.0';
 
     const CONFIG = {
-        cachePrefix: 'pt371_',
+        cachePrefix: 'pt380_',
         cacheTTL: 12 * 60 * 60 * 1000,
         requestTimeout: 16000,
         readerTimeout: 35000,
@@ -311,6 +311,7 @@
     function clearCache() {
         let removed = 0;
         const prefixes = [
+            'pt380_off:', 'pt380_url:', 'pt380_raw:',
             'pt371_off:', 'pt371_url:', 'pt371_raw:',
             'pt370_off:', 'pt370_url:', 'pt370_raw:',
             'pt361_off:',
@@ -1099,6 +1100,43 @@
         ]]
     ];
 
+    // Сопоставлять параметры только по явным названиям и синонимам.
+    FIELD_DEFINITIONS.push(
+        ['hva_matrix','Технология панели HVA','text',[]],
+        ['dts_virtual','DTS Premium Sound','text',[]],
+        ['filmmaker','Режиссёрский режим','feature',['Filmmaker Mode','Filmmaker Mode™']],
+        ['image_modes','Режимы изображений','number',['Режимы изображений, шт','Количество режимов изображения']],
+        ['upscale','Масштабирование изображения','text',['Масштабирование изображения (ИИ)','AI Upscaling']],
+        ['dimming','Микрозатемнение','text',['Микро затемнение','Micro Dimming']],
+        ['motion_processing','Улучшение динамического изображения','text',['Улучшение плавности передачи движения']],
+        ['antiglare','Безбликовый экран','text',['Антибликовое покрытие']],
+        ['tone_mapping','Динамическое отображение тонов','feature',['Dynamic Tone Mapping']],
+        ['airplay_tv','Поддержка Apple AirPlay','feature',['Работает с Apple AirPlay','AirPlay','Apple AirPlay']],
+        ['chatbot_tv','ИИ Чатбот','feature',['AI Чатбот','AI Chatbot']],
+        ['shield_tv','Технология LG Shield','feature',['LG Shield']],
+        ['bt_audio','Передача звука по Bluetooth','feature',['Bluetooth Audio']],
+        ['rf_count','Вход RF','count',['Вход для антены/кабеля (RF)','Вход для антенны/кабеля (RF)']],
+        ['ci_count','CI-слот','count',['CI слот','CI-слот, шт.','CI Slot']],
+        ['lan_count','Ethernet-вход, шт.','count',['Ethernet-вход','Ethernet-вход, шт']],
+        ['sound_share','Поделиться режимом звука (Sound Mode Share)','feature',['Функция «Поделиться режимом звука» (Sound Mode Share)']],
+        ['voice_clarity','Алгоритм обработки голоса','text',['Алгоритм обработки голоса (Clear Voice Pro)']],
+        ['analog_tv','Аналоговый тюнер','feature',['Аналоговый ТВ-прием']],
+        ['google_cast','Google Cast','feature',['Поддержка Google Cast']],
+        ['vrr_range','Переменная частота обновления, Гц','text',['VRR Range']],
+        ['pixel_pitch','Шаг пикселей','text',['Шаг пикселей (по горизонтали х по вертикали)']],
+        ['response_ms','Время отклика','number',['Время отклика, мс','Response Time (ms)']],
+        ['operation_time','Режим работы','text',['Время работы','Operation Hour Support']],
+        ['dp_count','Вход DP','count',['Количество разъемов DisplayPort']],
+        ['frame_color','Цвет рамки','text',['Bezel Color']],
+        ['bezel_width','Ширина рамки','text',['Bezel Width']]
+    );
+    for (const name of ['Высокий контраст','Оттенки серого','Инверсия цветов','Apple Home',
+        'Синхронизация звука (LG Sound Sync)','Одновременный аудио-выход','Автовыключение питания',
+        'Поддержка крепления без зазора','Поддержка дополнительных рамок (The Frame)','Режим «Кино»',
+        'Режим «Картина»','Датчик движения (в режиме «Картина»)','Samsung Q-Symphony','Технология Multiroom Link']) {
+        FIELD_DEFINITIONS.push(['tv_' + keyNorm(name), name, 'feature', []]);
+    }
+
     const FIELD_MAP = new Map();
     const FIELD_BY_ID = new Map();
 
@@ -1111,25 +1149,32 @@
     }
 
     const tvAliases = {
-        brightness: ['Яркость (среднее значение)', 'Brightness (Typ.)', 'Parlaklık (Tip.)'],
+        freesync: ['Технология FreeSync AMD'],
+        digital_tv: ['Диджитал / Цифровое телевидение'],
+        teletext: ['Телетекст (TTXT)'],
+        audio_codec: ['Аудио Кодек'],
+        allm: ['ALLM (Режим низкой задержки)'],
+        vrr: ['Переменная частота обновления (VRR)'],
+        hdr: ['HDR (Расширенный динамический диапазон)'],
+        brightness: ['Яркость экрана','Яркость (среднее значение)', 'Brightness (Typ.)', 'Parlaklık (Tip.)'],
         view_angle: ['Угол обзора (Г/В)'],
         hdcp: ['Версия HDCP'],
         mains: ['Блок питания'],
         max_power: ['Энергопотребление (максимальное значение)'],
-        standby_power: ['Энергопотребление (в режиме ожидания)'],
+        standby_power: ['Потребление в режиме ожидания (Вт)','Энергопотребление (в режиме ожидания)'],
         ethernet: ['Вход RJ45'],
         diag: ['Size (Inch)', 'Размер экрана','Размер экрана (дюймы)','Диагональ телевизора (в дюймах)','Screen Size','Screen Size (inch)'],
         resolution: ['Çözünürlük','Разрешение','Разрешение дисплея','Display Resolution','Screen Resolution'],
         refresh: ['Частота обновления экрана','Частота обновления','Частота обновления матрицы','Refresh Rate','Native Refresh Rate'],
         picture_processor: ['Тип процессора','Процессор обработки изображения','Picture Engine'],
         audio_power: ['Вых. мощность звука (ср.кв.значение)','Мощность звука','Sound Output (RMS)','Audio Output'],
-        speakers: ['Система динамиков','Speaker System'],
+        speakers: ['Динамики','Система динамиков','Speaker System'],
         os: ['Версия ОС','Операционная система (ОС)','Операционная система Smart TV','Operating System (OS)'],
         hdmi_count: ['Вход HDMI','HDMI In','HDMI Girişi','HDMI-вход','HDMI Input','Входы HDMI','Количество разъемов HDMI'],
         usb_count: ['USB (Ver.)','USB-вход','USB Input','Входы USB','Количество разъемов USB'],
-        hdmi_arc: ['Обратный звуковой канал (HDMI)','HDMI с каналом возврата звука'],
+        hdmi_arc: ['Обратный звуковой канал','Обратный звуковой канал (HDMI)','HDMI с каналом возврата звука'],
         bluetooth: ['Поддержка Bluetooth','Bluetooth Support'],
-        vesa: ['Настенный кронштейн VESA','VESA Compatible','VESA Uyumluluğu','Крепление VESA (ШxВ)','VESA Spec','VESA Mounting (W x H)'],
+        vesa: ['Подходит для настенного крепления / Спецификации VESA','Настенный кронштейн VESA','VESA Compatible','VESA Uyumluluğu','Крепление VESA (ШxВ)','VESA Spec','VESA Mounting (W x H)'],
         typical_power: ['Потребляемая мощность (типичное значение)'],
         dims_stand: ['Set Size with Stand (WxHxD)','TV Dimensions with Stand (WxHxD)'],
         dims_no_stand: ['Set Size without Stand (WxHxD)','TV Dimensions without Stand (WxHxD)'],
@@ -1152,6 +1197,7 @@
         }
         const n = keyNorm(name);
         if (FIELD_MAP.has(n)) return FIELD_MAP.get(n);
+        if (/^энергопотребление в режиме ожидания(, вт)?$/.test(n)) return FIELD_BY_ID.get('standby_power');
         const bare = n.replace(/,\s*(?:гц|кг|мм|см|вт|гб|дб|шт\.?)$/, '');
         if (FIELD_MAP.has(bare)) return FIELD_MAP.get(bare);
 
@@ -1604,7 +1650,7 @@
         }) {
             name = clean(name).replace(/:$/, '');
             value = clean(value);
-            if (!name || !value) return;
+            if (!name || !value || /definable spec only/i.test(value)) return;
             if (name.length > 180 || value.length > 5000) return;
             if (norm(name) === norm(value)) return;
 
@@ -2032,7 +2078,13 @@
             'Контрастность','Угол обзора (Г/В)','Вход HDMI','Версия HDCP','USB','Вход RJ45',
             'WiFi','Bluetooth','Блок питания','Энергопотребление (максимальное значение)',
             'Энергопотребление (в режиме ожидания)','Размеры в упаковке (ШxВxГ)',
-            'Вес в упаковке','Настенный кронштейн VESA','Версия ОС'];
+            'Вес в упаковке','Настенный кронштейн VESA','Версия ОС','Ширина рамки','Цвет рамки',
+            'Материал рамки','Вход DP','Версия DP','Режим работы','Время отклика, мс','Матовость',
+            'Шаг пикселей (по горизонтали х по вертикали)','Цветовой охват','Версия HDMI',
+            'Вход DVI','Вход тюнера','Вход ИК приемника','Вход HDBaseT','Аудиовход','Аудиовыход',
+            'Видеовыход','Вход RS232','Выход RS232','Выход RJ45','Температура','Влажность',
+            'Частота развертки по горизонтали','Частота развертки по вертикали','Частота синхронизации пикселей',
+            'Размеры (ШxВxГ)','Вес'];
         if (/\bLH\d{2,3}[A-Z0-9]{4,16}\b/i.test(doc.title + ' ' + textOf(doc.querySelector('h1')))) {
             for (const li of doc.querySelectorAll('li')) {
                 if (li.querySelector('li') || li.closest('header,footer,nav,aside') || li.childElementCount > 6) continue;
@@ -2097,7 +2149,12 @@
         function pair(label, val) {
             if (!label || !val || label === val || label.contains(val) || val.contains(label)) return;
             const name = textOf(label);
-            if (!name || name.length > 130 || !identifyField(name)) return;
+            if (!name || name.length > 130 || label.querySelector('a,button,input,li,table') ||
+                val.querySelector('input,button,table') || /definable spec only/i.test(val.textContent)) return;
+            // Не теряем пары с неизвестной подписью: у магазина она может совпасть дословно.
+            if (!identifyField(name) && !label.closest('[class*="spec" i],.tech-spacs') &&
+                !label.matches('dt,th')) return;
+            if (!identifyField(name) && (val.nextElementSibling || label.parentElement.childElementCount > 2) && !label.matches('dt,th')) return;
             const value = textOf(val, true);
             if (value.length < 450) collector.add({name, value, source});
         }
@@ -2121,8 +2178,8 @@
             '.c-specification__item', '.cmp-text', '.tech-spacs li'
         ];
         for (const el of doc.querySelectorAll(rowSelectors.join(','))) {
-            if (el.closest(excluded) || el.childElementCount > 8) continue;
-            if (el.childElementCount === 2) pair(...el.children);
+            if (el.closest(excluded) || el.childElementCount > 8 || el.querySelector('li,dt,tr')) continue;
+            if (el.childElementCount === 2 && !el.querySelector('li,dt,tr')) pair(...el.children);
             pair(el.querySelector('[class*="title"],[class*="label"],[class*="name"],strong'),
                  el.querySelector('[class*="value"],[class*="desc"],[class*="content-text"]'));
         }
@@ -2133,21 +2190,45 @@
     function parseTCLHeadings(doc, collector) {
         const add = (id, value) => {
             if (!value || collector.fields.some(f => f.id === id)) return;
-            collector.add({ name: FIELD_BY_ID.get(id).title, value, source: 'TCL · заголовок функции' });
+            collector.add({ name: FIELD_BY_ID.get(id).title, value, source: 'TCL · описание функций' });
         };
         for (const el of doc.querySelectorAll('h2,h3,h4,h5')) {
             if (el.closest('nav,footer,aside,[class*="recommend"],[class*="related"]')) continue;
             const t = textOf(el).replace(/[™®*]/g,'').trim();
-            if (/^Dolby Atmos$/i.test(t)) add('dolby_atmos', 'Да');
+            if (/^Dolby Atmos$/i.test(t)) {
+                add('audio_codec', 'Dolby Atmos');
+            }
+            if (/^Высокая яркость HDR$/i.test(t)) add('brightness', t);
+            if (/^Технологии DTS Virtual:X и DTS-HD$/i.test(t)) add('dts_virtual','DTS Virtual:X');
+            if (/^Экран HVA$/i.test(t)) add('hva_matrix', 'HVA');
+            if (/^\d+ VRR Game Accelerator/i.test(t)) add('vrr','Да');
+            if (/^HDMI 2\.1$/i.test(t)) add('hdmi_features', t);
             if (/^(Google TV|Android TV)$/i.test(t)) add('os', t);
             if (/^AMD FreeSync( Premium( Pro)?)?$/i.test(t)) add('freesync', t);
             if (/^(Игровая панель|Game ?Bar)$/i.test(t)) add('gamebar', 'Да');
             add('refresh', t.match(/(?:^|\/\s*)(\d+\s*Hz)\s+Native Refresh Rate$/i)?.[1]);
-            add('panel', t.match(/^(HVA(?: Pro)?) Panel$/i)?.[1]);
+            add('hva_matrix', t.match(/^(HVA(?: Pro)?) Panel$/i)?.[1]);
             add('picture_processor', t.match(/^(TSR AiPQ) Processor$/i)?.[1]);
             add('audio', t.match(/^(ONKYO [0-9.]+ Hi-Fi System)$/i)?.[1]);
             add('refresh', t.match(/^(?:Собственная частота обновления|Native Refresh Rate)\s*:?\s*(\d+\s*(?:Гц|Hz))$/i)?.[1]);
             add('picture_processor', t.match(/^(?:Процессор )?(AiPQ(?: [a-z0-9.]+){0,3})(?: Processor)?$/i)?.[1]);
+        }
+        for (const el of doc.querySelectorAll('p,blockquote,li,div')) {
+            if (el.childElementCount > 3 || el.textContent.length > 700 ||
+                el.closest('nav,footer,aside,[class*="related"],[class*="recommend"]')) continue;
+            const t = clean(el.textContent);
+            const contrast = t.match(/собственную контрастность\s+(\d+\s*:\s*1)\b/i);
+            if (contrast) add('contrast',contrast[1]);
+            const formats = t.match(/поддерживает (?:почти все )?форматы HDR, включая ([^.]{3,110})/i);
+            if (formats) {
+                const list = formats[1].split(/,\s*/).filter(x=>/^(Dolby Vision|HDR10\+?|HLG)$/i.test(x));
+                if (list.length) add('hdr',list.join('; '));
+            }
+            if (/Google TV is the name of this device.s software experience/i.test(t)) add('os','Google TV');
+            if (/^(?:Google Cast\s*\|\s*AirPlay 2\s*\|\s*Chromecast\s*\|\s*HDMI)$/i.test(t)) {
+                add('google_cast','Да');
+                add('airplay_tv','Да');
+            }
         }
     }
 
@@ -2750,7 +2831,7 @@
     }
 
     function parseResolution(value) {
-        const s = norm(value).replace(/(\d)[,\u00a0 ](?=\d{3}\b)/g, '$1').replace(/[х×]/g, 'x').replace(/\s+/g, '');
+        const s = norm(value).replace(/(\d)[.,\u00a0 ](?=\d{3}\b)/g, '$1').replace(/[х×]/g, 'x').replace(/\s+/g, '');
         const m = s.match(/(\d{3,5})x(\d{3,5})/);
         if (m) return [Number(m[1]), Number(m[2])];
         if (/^(?:8k|8kuhd)$/.test(s)) return [7680, 4320];
@@ -2761,6 +2842,7 @@
 
     function normalizePanel(value) {
         const s = norm(value);
+        if (/^hva(?: pro)?$/.test(s)) return s;
         if (/qd[-\s]?oled/.test(s)) return 'qd-oled';
         if (/oled/.test(s)) return 'oled';
         if (/mini[-\s]?led|mled/.test(s)) return 'mini-led';
@@ -2893,6 +2975,9 @@
             const count = portCount(value);
             return count == null ? null : count > 0;
         }
+        if (id === 'allm' && /\ballm\b/i.test(s) && !/нет|без|no |не поддерж/i.test(s)) return true;
+        if (id === 'hdr' && /^(поддержка hdr контента|hdr10\+?|hlg|dolby vision)$/i.test(s)) return true;
+        if (['wifi','bluetooth'].includes(id) && /^(да|yes)\s*\([^)]+\)$/.test(s)) return true;
         if (id === 'vesa') {
             return dimensions(value, 2) ? true : null;
         }
@@ -2969,7 +3054,16 @@
             return boolA === boolB ? 'ok' : 'diff';
         }
 
+        if (id === 'dimming' || id === 'motion_processing') {
+            const technology = v => norm(v).replace(/^функция\s+/, '').replace(/^микро \(([^)]+)\)$/, '$1');
+            if (technology(a) === technology(b)) return 'ok';
+            return 'unknown';
+        }
+        if (id === 'image_modes' && (!/^\d+(?:\s*режим[а-я]*)?$/i.test(a) ||
+            !/^\d+(?:\s*режим[а-я]*)?$/i.test(b))) return 'unknown';
+        if (id === 'upscale' && [norm(a),norm(b)].every(v => /^(4k super upscaling|супер масштабирование 4k)$/.test(v))) return 'ok';
         if (id === 'picture_processor') {
+            if (norm(a).replace(/\s/g,'') === norm(b).replace(/\s/g,'')) return 'ok';
             return compareProcessors(a, b);
         }
 
@@ -3214,6 +3308,7 @@
         { local: /поддержка dolby vision|^dolby vision$/, source: 'hdr', pattern: /dolby\s+vision/i },
         { local: /^(?:поддержка )?hdr10\+$/, source: 'hdr', pattern: /\bhdr\s*10\s*\+/i },
         { local: /^(?:поддержка )?hdr10$/, source: 'hdr', pattern: /\bhdr\s*10\b(?!\s*\+)/i },
+        { local: /^allm(?: |$)/, source: 'hdmi_count', pattern: /(?:поддержка|supports?) [^;]*\ballm\b/i },
         { local: /^allm$|автовключение игрового режима/, source: 'hdmi21', pattern: /\ballm\b|auto low latency/i },
         { local: /^vrr$|переменная частота обновления/, source: 'hdmi21', pattern: /\bvrr\b|variable refresh rate/i },
         { local: /freesync/, source: 'gaming', pattern: /freesync/i },
@@ -3246,6 +3341,7 @@
                 !/^(?:нет|no|не поддерживается)/i.test(f.value)
             );
             if (!matches.length) continue;
+            if (local.name.includes('Гц') && rule.source === 'hdmi21') continue;
             const bool = featureBoolean(local.value);
             return {
                 field: matches[0],
@@ -3286,6 +3382,9 @@
     ========================================================= */
 
     function findMatchingFields(local, fields) {
+        if (/^тип (панели|матрицы)$/.test(keyNorm(local.name)) && fields.some(f => f.id === 'hva_matrix')) {
+            return fields.filter(f => f.id === 'hva_matrix');
+        }
         const definition = identifyField(local.name);
         let matches = [];
 
@@ -3398,10 +3497,11 @@
         if (field.code) record.notes.push('Код Philips: ' + field.code);
 
         if (
-            type === 'list' ||
+            (type === 'list' && featureBoolean(local.value) === null) ||
             (listParts(local.value).length > 1 && listParts(field.value).length > 1)
         ) {
-            const comparison = compareLists(local.value, field.value);
+            const splitHdr = v => localId === 'hdr' ? v.replace(/\s*\/\s*/g,'; ') : v;
+            const comparison = compareLists(splitHdr(local.value), splitHdr(field.value));
             record.status = comparison.status;
             record.items = comparison.items;
             record.missing = comparison.missing;
@@ -3424,12 +3524,12 @@
                     return unit && /^[\d.,\sхx×]+$/i.test(value) ? addUnit(value, unit) : value;
                 };
                 let ref = withUnit(field.originalName, field.value);
-                if (/^LG\b/.test(field.source) && /^[\d.,\sхx×]+$/i.test(ref)) {
+                if (/^(LG|Samsung)\b/.test(field.source) && /^[\d.,\sхx×]+$/i.test(ref)) {
                     const unit = type === 'dimensions' && nums(ref).length === 3 && firstNum(ref) >= 300
-                        ? 'мм' : type === 'weight' ? 'кг' : '';
+                        ? 'мм' : type === 'weight' && /^LG/.test(field.source) ? 'кг' : '';
                     if (unit) {
                         ref = addUnit(ref, unit);
-                        record.notes.push('На странице LG единица не указана. Для сверки приняты ' + unit);
+                        record.notes.push('На странице производителя единица не указана. Для сверки приняты ' + unit);
                     }
                 }
                 record.status = compareScalar(
@@ -4848,7 +4948,7 @@
                 <div class="muted">
                     Официальных полей: <b>${official.fields.length}</b>
                     · Распознано: <b>${official.recognized}</b>
-                    ${official.fields.some(f => f.source === 'TCL · заголовок функции') ? '<br>Часть данных TCL взята из заголовков функций. Проверьте неполные данные вручную.' : ''}
+                    ${official.fields.some(f => f.source === 'TCL · описание функций') ? '<br>Часть данных TCL взята из описания функций. Проверьте неполные данные вручную.' : ''}
                     ${product.brand !== 'philips' && !new URL(official.url).pathname.startsWith('/ru/')
                         ? '<br>Другой регион (' + esc(new URL(official.url).pathname.split('/')[1].toUpperCase()) + '). Комплектация может отличаться.' : ''}
                     · Источник: <b>${esc(sources.join(', '))}</b>
@@ -4867,6 +4967,7 @@
             `;
         }
 
+        const matchedLocal = product.rows.filter(r => r.local && r.off).length;
         const localCount = product.rows.filter(r => r.local).length ||
             product.specs.filter(s => !SKIP.test(s.name)).length;
 
@@ -4877,6 +4978,7 @@
                     Бренд: <b>${esc(brandName)}</b>
                     · Модель: <b>${esc(product.model || '—')}</b>
                     · Наших уникальных полей: <b>${localCount}</b>
+                    ${official.ok ? ' · Сопоставлено: <b>' + matchedLocal + ' из ' + localCount + '</b>' : ''}
                 </div>
                 ${sourceInfo}
                 <div class="urlrow">
@@ -5106,6 +5208,8 @@
                         product.rows = buildRows(product.specs, product.official.fields);
                         applySecondaryEvidence(product.rows, product.official);
 
+                        const unmatched = product.rows.filter(r => r.local && !r.off).map(r => r.name);
+                        log('[UNMATCHED] ' + unmatched.join(' | '));
                         const stats = statistics(product.rows);
                         log(
                             '[COMPARISON] model=' + product.model +
