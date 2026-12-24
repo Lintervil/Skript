@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      3.6.1
-// @description  Philips Edition. Семантическая проверка характеристик Philips (и базово Samsung, LG, TCL): Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика.
+// @version      3.7.0
+// @description  Сверка телевизоров Philips, Samsung, LG и TCL: Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика.
 // @author       internal
 // @match        https://philips-tv.ru/*
 // @match        https://www.philips-tv.ru/*
@@ -43,10 +43,10 @@
        01. НАСТРОЙКИ
     ========================================================= */
 
-    const VERSION = '3.6.1';
+    const VERSION = '3.7.0';
 
     const CONFIG = {
-        cachePrefix: 'pt361_',
+        cachePrefix: 'pt370_',
         cacheTTL: 12 * 60 * 60 * 1000,
         requestTimeout: 16000,
         readerTimeout: 35000,
@@ -311,6 +311,7 @@
     function clearCache() {
         let removed = 0;
         const prefixes = [
+            'pt370_off:', 'pt370_url:', 'pt370_raw:',
             'pt361_off:',
             'pt361_url:',
             'pt361_raw:',
@@ -357,9 +358,9 @@
         samsung:
             /\b((?:QE|UE|GU|TQ|GQ|UA|LS|QN)\d{2,3}[A-Z0-9]{4,16})\b/i,
         lg:
-            /\b((?:OLED\d{2,3}|QNED\d{2,3}|\d{2,3}(?:QNED|NANO|UR|UQ|UP|UM|UN|SM|SK|SJ|ART|UT))[A-Z0-9]{2,14})\b/i,
+            /\b((?:OLED\d{2,3}|QNED\d{2,3}|\d{2,3}(?:QNED|NANO|UR|UQ|UP|UM|UN|SM|SK|SJ|ART|UT|NU|UA|QN|LX|LR|LM|UK|UJ|UHD|NQ))[A-Z0-9]{2,14})\b/i,
         tcl:
-            /\b(\d{2,3}[CPVXSAQM]\d{3,4}[A-Z0-9]{0,6})\b/i
+            /\b(\d{2,3}[CPVXSAQM]\d[A-Z0-9]{1,8}(?:[ -]PRO)?)\b/i
     };
 
     const BRAND_NAMES = {
@@ -372,6 +373,7 @@
     function normalizeModel(brand, model) {
         let m = clean(model).toUpperCase();
         if (brand === 'philips') m = m.replace(/[_-](\d{2})$/, '/$1');
+        if (brand === 'tcl') m = m.replace(/[ -]?PRO$/, ' PRO');
         return m;
     }
 
@@ -399,6 +401,8 @@
             .join(' ');
         const source = [title, url, modelFields].join(' ');
 
+        const slugBrand = safeDecode(url || '').match(/televizor-(philips|lg|samsung|tcl)-/i);
+        if (slugBrand) return slugBrand[1].toLowerCase();
         if (MODEL_RE.philips.test(source)) return 'philips';
 
         const detected = Object.entries(MODEL_RE)
@@ -416,6 +420,10 @@
             title,
             safeDecode(url)
         ];
+        if (brand === 'tcl') {
+            const codes = candidates.flatMap(v => modelTokens(v, brand));
+            if (codes.length && codes.includes(codes[0] + ' PRO')) return codes[0] + ' PRO';
+        }
         for (const candidate of candidates) {
             const m = String(candidate || '').match(MODEL_RE[brand]);
             if (m) return normalizeModel(brand, m[1]);
@@ -1101,6 +1109,29 @@
         }
     }
 
+    const tvAliases = {
+        diag: ['Размер экрана','Размер экрана (дюймы)','Диагональ телевизора (в дюймах)','Screen Size','Screen Size (inch)'],
+        resolution: ['Разрешение','Разрешение дисплея','Display Resolution','Screen Resolution'],
+        refresh: ['Частота обновления экрана','Частота обновления','Частота обновления матрицы','Refresh Rate','Native Refresh Rate'],
+        picture_processor: ['Тип процессора','Процессор обработки изображения','Picture Engine'],
+        audio_power: ['Вых. мощность звука (ср.кв.значение)','Мощность звука','Sound Output (RMS)','Audio Output'],
+        speakers: ['Система динамиков','Speaker System'],
+        os: ['Операционная система (ОС)','Операционная система Smart TV','Operating System (OS)'],
+        hdmi_count: ['HDMI-вход','HDMI Input','Входы HDMI','Количество разъемов HDMI'],
+        usb_count: ['USB-вход','USB Input','Входы USB','Количество разъемов USB'],
+        hdmi_arc: ['Обратный звуковой канал (HDMI)','HDMI с каналом возврата звука'],
+        bluetooth: ['Поддержка Bluetooth','Bluetooth Support'],
+        vesa: ['Крепление VESA (ШxВ)','VESA Spec','VESA Mounting (W x H)'],
+        typical_power: ['Потребляемая мощность (типичное значение)'],
+        dims_stand: ['Set Size with Stand (WxHxD)','TV Dimensions with Stand (WxHxD)'],
+        dims_no_stand: ['Set Size without Stand (WxHxD)','TV Dimensions without Stand (WxHxD)'],
+        weight_stand: ['Set Weight with Stand','TV Weight with Stand'],
+        weight: ['Set Weight without Stand','TV Weight without Stand']
+    };
+    for (const [id, names] of Object.entries(tvAliases)) {
+        for (const name of names) if (!FIELD_MAP.has(keyNorm(name))) FIELD_MAP.set(keyNorm(name), FIELD_BY_ID.get(id));
+    }
+
     // Подтверждённые внутренние коды Philips (пополняется по JSON-выгрузкам).
     const PHILIPS_CODES = Object.assign(Object.create(null), {
         'TPV_TVP-IT4034274': 'picture_processor',
@@ -1113,6 +1144,8 @@
         }
         const n = keyNorm(name);
         if (FIELD_MAP.has(n)) return FIELD_MAP.get(n);
+        const bare = n.replace(/,\s*(?:гц|кг|мм|см|вт|гб|дб|шт\.?)$/, '');
+        if (FIELD_MAP.has(bare)) return FIELD_MAP.get(bare);
 
         const rules = [
             [/габарит.*без подстав|размер.*без подстав/, 'dims_no_stand'],
@@ -1468,6 +1501,19 @@
         const found = unique(strongSources.flatMap(v => modelTokens(v, brand)));
         const canonicalModels = canonical ? modelTokens(safeDecode(canonical), brand) : [];
 
+        // У TCL заголовок часто содержит только серию. Используем конечный
+        // адрес конкретной диагонали, но не имя из поисковой строки.
+        if (brand !== 'philips') {
+            const path = safeDecode(new URL(page.url).pathname);
+            if (/\/(search|support|support-tv|compare)(\/|$)/i.test(path)) return {ok:false, why:'Не товарная карточка'};
+            if (!canonicalModels.length && (!canonical || new URL(canonical).pathname.replace(/\/$/, '') === new URL(page.url).pathname.replace(/\/$/, '')) && /\/(tvs|televisions|lifestyle-tvs)\//i.test(path)) {
+                const end = path.replace(/\/$/, '').split('/').pop();
+                const ids = modelTokens(end, brand);
+                if (ids.length === 1 && (brand !== 'tcl' || normalizeModel(brand,end) === ids[0])) {
+                    canonicalModels.push(ids[0]);
+                }
+            }
+        }
         const canonicalMatch = canonicalModels.some(m => compareModelIdentity(model, m, brand));
         const strongMatch = found.some(m => compareModelIdentity(model, m, brand));
 
@@ -1517,7 +1563,7 @@
         return {
             ok: true,
             url: canonical || page.url,
-            observed: found,
+            observed: unique([...found, ...canonicalModels]),
             regionConfirmed: true
         };
     }
@@ -2010,6 +2056,62 @@
         });
     }
 
+    // Некоторые версии страниц содержат обычные таблицы или пары без фирменных классов.
+    function parseTVSpecs(doc, collector, brand) {
+        const source = BRANDS[brand].title + ' · характеристики';
+        function pair(label, val) {
+            if (!label || !val || label === val || label.contains(val) || val.contains(label)) return;
+            const name = textOf(label);
+            if (!name || name.length > 130 || !identifyField(name)) return;
+            const value = textOf(val, true);
+            if (value.length < 450) collector.add({name, value, source});
+        }
+        const excluded = 'nav,header,footer,aside,[class*="related"],[class*="recommend"],[class*="compare-card"]';
+        for (const el of doc.querySelectorAll('dt,tr')) {
+            if (el.closest(excluded)) continue;
+            if (el.tagName === 'DT') {
+                const dd = el.nextElementSibling;
+                if (dd?.tagName === 'DD') pair(el, dd);
+            } else if (el.cells.length === 2) pair(...el.cells);
+        }
+        // LG использует также пару соседних блоков без dt и dd.
+        for (const label of doc.querySelectorAll('[class*="spec" i] :is(strong,b,p,span,div)')) {
+            if (label.childElementCount || !label.nextElementSibling || label.closest(excluded)) continue;
+            if (label.parentElement.childElementCount === 2) pair(label, label.nextElementSibling);
+        }
+        const rowSelectors = [
+            '[class*="spec" i] li', '[class*="spec" i] [class*="row"]',
+            '[class*="spec" i] [class*="item"]', '[class*="spec" i] [class*="list"]',
+            '[class*="spec" i] [class*="detail"]', '.c-product-spec__item',
+            '.c-specification__item', '.cmp-text', '.tech-spacs li'
+        ];
+        for (const el of doc.querySelectorAll(rowSelectors.join(','))) {
+            if (el.closest(excluded) || el.childElementCount > 8) continue;
+            if (el.childElementCount === 2) pair(...el.children);
+            pair(el.querySelector('[class*="title"],[class*="label"],[class*="name"],strong'),
+                 el.querySelector('[class*="value"],[class*="desc"],[class*="content-text"]'));
+        }
+    }
+
+    // На некоторых страницах TCL таблица догружается после открытия страницы.
+    // Берём только явно названные функции, без вывода об отсутствии остальных.
+    function parseTCLHeadings(doc, collector) {
+        const add = (id, value) => {
+            if (!value || collector.fields.some(f => f.id === id)) return;
+            collector.add({ name: FIELD_BY_ID.get(id).title, value, source: 'TCL · заголовок функции' });
+        };
+        for (const el of doc.querySelectorAll('h2,h3,h4,h5')) {
+            if (el.closest('nav,footer,aside,[class*="recommend"],[class*="related"]')) continue;
+            const t = textOf(el).replace(/[™®*]/g,'').trim();
+            if (/^Dolby Atmos$/i.test(t)) add('dolby_atmos', 'Да');
+            if (/^(Google TV|Android TV)$/i.test(t)) add('os', t);
+            if (/^AMD FreeSync( Premium( Pro)?)?$/i.test(t)) add('freesync', t);
+            if (/^(Игровая панель|Game Bar)$/i.test(t)) add('gamebar', 'Да');
+            add('refresh', t.match(/^(?:Собственная частота обновления|Native Refresh Rate)\s*:?\s*(\d+\s*(?:Гц|Hz))$/i)?.[1]);
+            add('picture_processor', t.match(/^(?:Процессор )?(AiPQ(?: [a-z0-9.]+){0,3})(?: Processor)?$/i)?.[1]);
+        }
+    }
+
     function parseAdditionalProperties(doc, collector, brand, model) {
         for (const product of productJsonLd(doc)) {
             const identity = [product.name, product.sku, product.model, product.mpn].join(' ');
@@ -2049,6 +2151,8 @@
         }
 
         parseAdditionalProperties(page.doc, collector, brand, model);
+        if (brand !== 'philips') parseTVSpecs(page.doc, collector, brand);
+        if (brand === 'tcl') parseTCLHeadings(page.doc, collector);
 
         const fields = collector.fields;
         const recognized = fields.filter(f => f.id);
@@ -2110,25 +2214,50 @@
         if (brand === 'lg') {
             return [
                 `https://www.lg.com/ru/televisions/lg-${m}`,
+                `https://www.lg.com/ru/televisions/lg-${m}-aru`,
                 `https://www.lg.com/ru/tvs/lg-${m}`,
                 `https://www.lg.com/ru/business/hotel-tv/lg-${m}`
             ];
         }
         if (brand === 'tcl') {
-            const family = m.replace(/^\d{2,3}/, '');
+            const slug = m.replace(/ /g, '-');
             return [
-                `https://www.tcl.com/ru/ru/tvs/${m}`,
-                `https://www.tcl.com/ru/ru/tvs/${family}`
+                `https://www.tcl.com/ru/ru/tvs/${slug}`,
+                `https://www.tcl.com/ru/ru/tvs/${slug.replace(/-/g,'')}`,
+                `https://www.tcl.com/global/en/tvs/${slug}`
             ];
         }
         if (brand === 'samsung') {
             const parts = m.match(/^(qe|ue|gu|tq|gq|ua|ls|qn)(\d{2,3})(.+)$/);
             if (!parts) return [];
             const size = parts[2];
-            const family = parts[3].slice(0, 4);
-            return ['qled-tv', 'neo-qled', 'oled-tv', 'crystal-uhd'].map(
-                category => `https://www.samsung.com/ru/tvs/${category}/${family}-${size}-inch-${m}/`
-            );
+            const tail = parts[3];
+            const base = 'https://www.samsung.com/ru/';
+            const urls = [];
+            function add(category, series, feature = '') {
+                urls.push(base + category + '/' + series + '-' + size + '-inch-' +
+                    (feature ? feature + '-' : '') + m + '/');
+            }
+            const frame = tail.match(/^ls03[a-z]/)?.[0];
+            if (frame) add('lifestyle-tvs/the-frame', size + frame, 'the-frame-qled-smart-tv-black');
+            const series = tail.match(/^(?:qn\d{2,3}[a-z]|[qs]\d{1,2}[a-z]|[a-z]{1,2}\d{4}f?)/)?.[0];
+            if (series) {
+                if (/^h\d/.test(series)) add('tvs/hd-tv', series.replace(/f$/, ''));
+                const neo = /^qn/.test(series);
+                const uhd = !/^[qs]/.test(series);
+                const category = uhd ? 'uhd-4k-tv' : /^s/.test(series) ? 'oled-tv' : 'qled-tv';
+                const panel = uhd ? 'crystal-uhd' : neo ? 'neo-qled' : category.replace('-tv','');
+                const res = /^qn\d{3}/.test(series) ? '8k' : '4k';
+                const families = unique([series, series.replace(/^([a-z]+\d)\d{3}$/, (_, prefix) => prefix + '000')]);
+                for (const family of families) {
+                    const prefix = panel + '-' + res;
+                    const variants = [prefix, prefix + '-tizen-os'];
+                    if (neo) variants.unshift(prefix + '-mini-led');
+                    for (const v of variants) add('tvs/' + category, family, v + '-smart-tv');
+                    add('tvs/' + category, family);
+                }
+            }
+            return urls;
         }
         return [];
     }
@@ -2155,6 +2284,7 @@
             if (!isOfficialUrl(href, brand)) continue;
             const pathname = new URL(href).pathname;
             if (brand === 'philips' && !/\/c-p\//i.test(pathname)) continue;
+            if (brand !== 'philips' && /\/(?:support|search|compare)\//i.test(pathname)) continue;
             const models = modelTokens(safeDecode(pathname) + ' ' + textOf(a), brand);
             if (models.some(m => compareModelIdentity(model, m, brand))) {
                 result.add(href);
@@ -2334,9 +2464,17 @@
                 return null;
             }
 
-            const fields = extractOfficialFields(page, brand, model);
+            let fields;
+            try {
+                fields = extractOfficialFields(page, brand, model);
+            } catch (e) {
+                lastReason = 'Ошибка чтения характеристик: ' + e.message;
+                log(lastReason);
+                return null;
+            }
             const recognized = fields.filter(f => f.id).length;
-            const technical = brand === 'philips' ? recognized : fields.length;
+            const technical = brand === 'philips' ? recognized :
+                new Set(fields.map(f => f.id).filter(Boolean)).size;
             const min = brand === 'philips'
                 ? CONFIG.minPhilipsFields
                 : CONFIG.minOtherFields;
@@ -2447,6 +2585,8 @@
 
     function portCount(value) {
         const n = norm(value);
+        const labelled = n.match(/^(\d{1,2})\s*(?:шт\.?\s*:|x\s*(?:usb|hdmi)\b)/);
+        if (labelled) return Number(labelled[1]);
         const m = n.match(
             /^(\d{1,2})(?:\s*(?:шт\.?|порта?|портов|ports?|входа?|разъема?|разъемов|x))?(?:\s*\([^)]*\))?$/
         );
@@ -2528,7 +2668,7 @@
     }
 
     function parseResolution(value) {
-        const s = norm(value).replace(/[х×]/g, 'x').replace(/\s+/g, '');
+        const s = norm(value).replace(/(\d)[,\u00a0 ](?=\d{3}\b)/g, '$1').replace(/[х×]/g, 'x').replace(/\s+/g, '');
         const m = s.match(/(\d{3,5})x(\d{3,5})/);
         if (m) return [Number(m[1]), Number(m[2])];
         if (/^(?:8k|8kuhd)$/.test(s)) return [7680, 4320];
@@ -3196,10 +3336,24 @@
                 record.status = evidence.status;
                 record.notes.push(evidence.note);
             } else {
+                // Единицы магазина часто находятся в названии, а не в значении.
+                const withUnit = (name, value) => {
+                    const unit = clean(name).match(/,\s*(гц|кг|мм|см|вт|гб|дб)$/i)?.[1];
+                    return unit && /^[\d.,\sхx×]+$/i.test(value) ? addUnit(value, unit) : value;
+                };
+                let ref = withUnit(field.originalName, field.value);
+                if (/^LG\b/.test(field.source) && /^[\d.,\sхx×]+$/i.test(ref)) {
+                    const unit = type === 'dimensions' && nums(ref).length === 3 && firstNum(ref) >= 300
+                        ? 'мм' : type === 'weight' ? 'кг' : '';
+                    if (unit) {
+                        ref = addUnit(ref, unit);
+                        record.notes.push('На странице LG единица не указана. Для сверки приняты ' + unit);
+                    }
+                }
                 record.status = compareScalar(
                     type,
-                    local.value,
-                    field.value,
+                    withUnit(local.name, local.value),
+                    ref,
                     localDefinition?.id,
                     field.id
                 );
@@ -4415,7 +4569,7 @@
                 row.name,
                 product.brand === 'philips'
                     ? '(site:philips.co.uk OR site:philips.bg OR site:philips.com OR site:philips.ie OR site:philips.ua)'
-                    : ''
+                    : 'site:' + (BRANDS[product.brand]?.hosts[0] || '')
             ].join(' ');
             const manualQuery = ['"' + product.model + '"', row.name, 'filetype:pdf'].join(' ');
 
@@ -4612,6 +4766,8 @@
                 <div class="muted">
                     Официальных полей: <b>${official.fields.length}</b>
                     · Распознано: <b>${official.recognized}</b>
+                    ${official.fields.some(f => f.source === 'TCL · заголовок функции') ? '<br>Часть данных TCL взята из заголовков функций. Проверьте неполные данные вручную.' : ''}
+                    ${official.url.includes('tcl.com/global/') ? '<br>Источник TCL — международная версия. Комплектация может отличаться.' : ''}
                     · Источник: <b>${esc(sources.join(', '))}</b>
                     · Загрузка: <b>${official.cacheHit ? 'Кэш' : esc(official.source)}</b>
                 </div>
@@ -4972,7 +5128,7 @@
                 <div class="card-title">Philips-TV Spec Checker PRO</div>
                 <div class="muted">
                     Версия: <b>${VERSION}</b><br>
-                    Основной производитель: <b>Philips</b> (Samsung, LG, TCL — базово).
+                    Телевизоры <b>Philips, Samsung, LG и TCL</b>.
                 </div>
                 <div class="success">Готов к проверке характеристик.</div>
                 <div class="muted">
