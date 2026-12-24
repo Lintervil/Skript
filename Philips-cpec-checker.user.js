@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      3.8.1
+// @version      3.9.0
 // @description  Сверка телевизоров Philips, Samsung, LG и TCL: Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -43,10 +43,10 @@
        01. НАСТРОЙКИ
     ========================================================= */
 
-    const VERSION = '3.8.1';
+    const VERSION = '3.9.0';
 
     const CONFIG = {
-        cachePrefix: 'pt381_',
+        cachePrefix: 'pt390_',
         cacheTTL: 12 * 60 * 60 * 1000,
         requestTimeout: 16000,
         readerTimeout: 35000,
@@ -311,6 +311,7 @@
     function clearCache() {
         let removed = 0;
         const prefixes = [
+            'pt390_off:', 'pt390_url:', 'pt390_raw:',
             'pt381_off:', 'pt381_url:', 'pt381_raw:',
             'pt380_off:', 'pt380_url:', 'pt380_raw:',
             'pt371_off:', 'pt371_url:', 'pt371_raw:',
@@ -1139,6 +1140,15 @@
     }
 
     FIELD_DEFINITIONS.push(
+        ['tcl_family','Линейка','text',[]],
+        ['tcl_year','Год модели','text',[]],
+        ['tcl_color','Цветовая гамма','text',[]],
+        ['tcl_shape','Плоский / изогнутый','text',[]],
+        ['tcl_quick','Быстрые настройки','feature',[]],
+        ['tcl_hlg','Регулировка HLG (Hybrid Log Gamma)','feature',[]],
+        ['tcl_imax','IMAX Enhanced','feature',[]],
+        ['tcl_cast','Поддержка Miracast','feature',[]],
+        ['tcl_cec','Anynet Плюс (HDMI-CEC)','feature',[]],
         ['safety_certs','Сертификаты безопасности','list',[]],
         ['lg_eco','Экономичный режим','feature',['Enerji Tasarrufu Modu']],
         ['screen_share','Screen Share','feature',[]],
@@ -2153,6 +2163,134 @@
         });
     }
 
+    // TCL renders an empty Knockout template. The selected SKU determines
+    // both the diagonal and the resource requested by the specifications tab.
+    async function readTCLSpecs(page, model, job) {
+        const input = page.doc.querySelector('#pageData');
+        if (!input) return;
+        const selected = JSON.parse(input.value).allproducts?.filter(x => x.selected === true);
+        if (selected?.length !== 1) return;
+        const {productDataPath:path, productInfo:info} = selected[0];
+        const url = new URL(page.url);
+        const region = url.pathname.split('/')[1].toUpperCase();
+        const matches = value => {
+            const sku = clean(value).toUpperCase();
+            return [sku, sku.endsWith('-'+region) ? sku.slice(0,-region.length-1) : sku]
+                .some(v => normalizeModel('tcl',v) === model);
+        };
+        if (!info || !matches(info.customerModel)) {
+            log('[TCL] Выбран другой вариант модели');
+            return false;
+        }
+        page.tclInfo = info;
+        const api = page.doc.querySelector('#product-spec-component[data-api]')?.dataset.api;
+        if (!/^\/content\/brandsite\/[\w/:-]+\/product_spec$/.test(api) ||
+            !/^\/content\/brandsite-product\/[\w/-]+$/.test(path)) return;
+        const endpoint = url.origin + api + '.' + btoa(path) + '.json';
+        const response = await gmFetch(endpoint,job,CONFIG.requestTimeout);
+        checkJob(job);
+        log('[TCL API] ' + model + ' status=' + response.status);
+        if (response.status !== 200 || response.url !== endpoint) return;
+        const result = JSON.parse(response.text);
+        if (result.code !== 200 || !Array.isArray(result.data)) return;
+        const pairs = result.data.flatMap(group => Array.isArray(group?.specItems) ? group.specItems : [])
+            .filter(x => x && typeof x.name === 'string' && ['number','string'].includes(typeof x.value))
+            .map(x => [clean(x.name).normalize('NFKC'),clean(x.value).normalize('NFKC')]);
+        const ids = pairs.filter(([k])=>/^(customer model|модель)$/i.test(k));
+        if (!ids.length || ids.some(([,v])=>!matches(v))) {
+            log('[TCL API] Не подтверждена модель ' + model);
+            return;
+        }
+        page.tclSpecs = new Map(pairs);
+        log('[TCL API] Получено полей: ' + pairs.length);
+    }
+
+    function parseTCLSpecs(page, collector, model) {
+        const info = page.tclInfo;
+        if (!info) return;
+        const specs = page.tclSpecs || new Map();
+        const get = (...names) => names.map(k=>specs.get(k)).find(Boolean) || '';
+        const add = (name,value,key) => {
+            if (value) collector.add({name,value,source:'TCL · '+(key || name)});
+        };
+        if (info.specTag === model.match(/^\d+/)?.[0]) add('Диагональ экрана',info.specTag+'"','specTag');
+        const title = info.productTitle || '';
+        if (/Mini[ -]LED/i.test(title)) {
+            add('Тип подсветки','Mini LED','productTitle');
+            add('Тип экрана','Mini LED','productTitle');
+        } else if (/\bQLED\b/i.test(title)) add('Тип экрана','QLED','productTitle');
+        const map = {
+            'Линейка':['Family'], 'Год модели':['Year','Год'], 'Серия':['Series','Серия'],
+            'Цветовая гамма':['Color Gamut','Цветовая гамма'], 'Операционная система':['Operation System','Операционная система'],
+            'Быстрые настройки':['Quick Settings','Быстрые настройки'], 'Видеочат':['Видео чат','Video Chat'],
+            'IMAX Enhanced':['IMAX Enhanced'], 'Wi-Fi':['Wi-Fi'], 'Bluetooth':['BlueTooth','Bluetooth'],
+            'Поддержка Miracast':['Miracast (Wireless Display)'], 'Dolby Atmos':['Dolby Atmos'],
+            'DTS Premium Sound':['DTS Premuim Sound','DTS Premium Sound'],
+            'Регулировка HLG (Hybrid Log Gamma)':['HLG'], 'Anynet Плюс (HDMI-CEC)':['HDMI CEC'],
+            'Контрастность':['Contrast Ratio','Контрастность'], 'Соотношение сторон':['Aspect Ratio','Соотношение сторон'],
+            'Электронная программа передач (EPG)':['Электронная программа передач (EPG)']
+        };
+        for (const [name,keys] of Object.entries(map)) add(name,get(...keys),keys.find(k=>specs.has(k)));
+        const yes = (...keys) => featureBoolean(get(...keys)) === true;
+        const shape = get('Flat/Curved','Плоский/изогнутый');
+        add('Плоский / изогнутый',({Flat:'Плоский',Curved:'Изогнутый'})[shape] || shape,'Flat/Curved');
+        const panel = get('Panel Type','Тип панели').replace(/ Panel$/i,'');
+        if (/^HVA/i.test(panel)) add('Технология панели HVA',panel,'Panel Type');
+        add('Разрешение экрана',get('Panel Resolution','Разрешение экрана').replace(/\*/g,' x '),'Panel Resolution');
+        const refresh = get('Refresh Rate','Частота обновления');
+        add('Частота обновления',refresh.match(/^(\d+\s*(?:Hz|Гц))(?:$|\s*\()/i)?.[1],refresh);
+        if (/\bVRR\b/i.test(refresh)) add('Переменная частота обновления','Да',refresh);
+        if (yes('Game Master')) add('Панель управления игрой','Game Master','Game Master');
+        if (yes('Google Assistant Built-in','Google Ассистент')) add('Голосовой помощник','Google Ассистент','Google Assistant');
+        if (yes('Dolby Atmos')) add('Кодек','Dolby Atmos','Dolby Atmos');
+        const audio = get('Audio Power','Мощность звука');
+        if (audio) {
+            add('Динамики',audio.replace(/\*/g,'×').replace(/W/gi,' Вт'),'Audio Power');
+            const terms = audio.split('+').map(t=>t.trim().match(/^(?:(\d+)\s*[*×x]\s*)?(\d+)\s*(?:Вт|W)$/i));
+            if (terms.every(Boolean)) add('Мощность звука',terms.reduce((s,t)=>s+Number(t[1]||1)*Number(t[2]),0)+' Вт',audio);
+        }
+        const hdr = get('HDR Formats') || [
+            /^Dolby Vision/i.test(get('Dolby Vision')) && get('Dolby Vision'),
+            yes('HDR 10+','HDR10+') && 'HDR10+', yes('HLG') && 'HLG'
+        ].filter(Boolean).join('; ');
+        add('Поддержка HDR',hdr.replace(/,\s*/g,'; ').replace(/HDR 10/g,'HDR10'),'HDR');
+        const hdmi = get('HDMI Version');
+        const arc = yes('HDMI2.1 (eARC&ARC)','HDMI 2.1 (eARC / ARC)','eARC&ARC');
+        const version = hdmi.match(/^HDMI\s*(\d\.\d)(?:\*(\d+))?$/i);
+        if (version?.[2]) add('Количество разъемов HDMI',version[2],hdmi);
+        if (version || yes('HDMI2.1 (eARC&ARC)','HDMI 2.1 (eARC / ARC)')) add('Характеристики HDMI','HDMI '+(version?.[1]||'2.1')+(arc?' (eARC/ARC)':''),'HDMI Version / ARC');
+        if (yes('AMD FreeSync Premium Pro')) add('Технология FreeSync AMD','FreeSync Premium Pro','AMD FreeSync Premium Pro');
+        const bright = get('Brightness (nits)','System Brightness','Яркость экрана');
+        add('Яркость экрана',bright.replace(/nits?\s*\(Peak\)/i,'нит (пиковая)'),'Brightness');
+        const vesa = get('VESA Wall-mounting (mm)','VESA Wall-mounting','Крепление VESA (мм)');
+        if (/^\d+\s*[*×x]\s*\d+(?:\s*\(mm\))?$/i.test(vesa)) add('Крепление VESA (ШxВ)',vesa.replace(/\(mm\)/i,'').replace('*',' x ')+' мм',vesa);
+        for (const [label,keys] of [
+            ['Вес с подставкой',['Net Weight With Stand(Kg)','Net Weight with Stand','Масса нетто с подставкой (кг)']],
+            ['Вес без подставки',['Net Weight Without Stand(Kg)','Net Weight without Stand','Масса нетто без подставки (кг)']],
+            ['Вес в упаковке',['Gross Weight With Packaging (Kg)','Gross Weight With Packaging(Kg)','Gross Weight with Packaging','Масса брутто (кг)']]
+        ]) {
+            const value = get(...keys);
+            const kg = value.match(/^([\d.,]+)\s*(?:kg|\(kg\))?$/i);
+            if (kg) add(label,kg[1]+' кг',value);
+        }
+        for (const [id,key,ru] of [
+            ['dims_stand','Set Size with Stand (WxHxD)','Размер с подставкой (мм)'],
+            ['dims_no_stand','Set Size without Stand (WxHxD)','Размер без подставки (мм)'],
+            ['dims_pack','Package Dimensions (LxWxH)','Размер упаковки (мм)']
+        ]) {
+            const value = get(key+' (mm)',key,ru);
+            const m = value.match(/^([\d.,]+)\s*[*×x]\s*([\d.,]+)\s*[*×x]\s*([\d.,]+)(?:\s*\(mm\))?(?:\s*\(with out [^)]+\))?$/i);
+            if (!m) continue;
+            const parts = m.slice(1);
+            // TCL sometimes puts depth second even under WxHxD. Keep the raw order in the source.
+            if (id==='dims_pack' || Number(parts[1]) < Number(parts[2])/2) [parts[1],parts[2]]=[parts[2],parts[1]];
+            const source = key+' · '+value+' → Ш×В×Г, мм';
+            add(FIELD_BY_ID.get(id).title,parts.join(' x ')+' мм',source);
+            if (id==='dims_no_stand') ['width','height','depth'].forEach((axis,i)=>
+                add(FIELD_BY_ID.get(axis).title,parts[i]+' мм',source+' без подставки'));
+        }
+    }
+
     function parseTCLDOM(doc, collector) {
         doc.querySelectorAll('.feature-item,[class*="spec"] [class*="item"]').forEach(item => {
             const name = item.querySelector('.feature-item-name,[class*="name"],dt');
@@ -2210,7 +2348,7 @@
 
     // На некоторых страницах TCL таблица догружается после открытия страницы.
     // Берём только явно названные функции, без вывода об отсутствии остальных.
-    function parseTCLHeadings(doc, collector) {
+    function parseTCLHeadings(doc, collector, info) {
         const add = (id, value) => {
             if (!value || collector.fields.some(f => f.id === id)) return;
             collector.add({ name: FIELD_BY_ID.get(id).title, value, source: 'TCL · описание функций' });
@@ -2218,9 +2356,11 @@
         for (const el of doc.querySelectorAll('h1,h2,h3,h4,h5')) {
             if (el.closest('nav,footer,aside,[class*="recommend"],[class*="related"]')) continue;
             const t = textOf(el).replace(/[™®*]/g,'').trim();
-            if (/^TCL .*\bMini[ -]LED TV$/i.test(t)) add('backlight','Mini LED');
+            if (!info && el.tagName === 'H1' && /^TCL .*\bMini[ -]LED TV$/i.test(t)) add('backlight','Mini LED');
             const peak = t.match(/^Up to HDR\s+(\d+)\s*nits$/i);
             if (peak) add('brightness',peak[1]+' нит (пиковая)');
+            if (/^DTS Virtual[: ]\s*X$/i.test(t)) add('dts_virtual',t);
+            if (/^Dolby Vision(?: IQ)?$/i.test(t)) add('hdr',t);
             if (/^Dolby Atmos$/i.test(t)) {
                 add('audio_codec', 'Dolby Atmos');
             }
@@ -2324,12 +2464,13 @@
         } else if (brand === 'lg') {
             parseLGDOM(page.doc, collector);
         } else if (brand === 'tcl') {
+            parseTCLSpecs(page, collector, model);
             parseTCLDOM(page.doc, collector);
         }
 
         parseAdditionalProperties(page.doc, collector, brand, model);
         if (brand !== 'philips') parseTVSpecs(page.doc, collector, brand);
-        if (brand === 'tcl') parseTCLHeadings(page.doc, collector);
+        if (brand === 'tcl') parseTCLHeadings(page.doc, collector, page.tclInfo);
 
         const fields = enrichTVFields(collector.fields, brand, model);
         const recognized = fields.filter(f => f.id);
@@ -2670,6 +2811,17 @@
                 return null;
             }
 
+            if (brand === 'tcl' && !reader) {
+                try {
+                    if (await readTCLSpecs(page,model,job) === false) {
+                        lastReason = 'TCL выбрал другую модель';
+                        return null;
+                    }
+                } catch (e) {
+                    checkJob(job);
+                    log('[TCL API] ' + e.message + ' · проверяю HTML');
+                }
+            }
             let fields;
             try {
                 fields = extractOfficialFields(page, brand, model);
@@ -2696,6 +2848,7 @@
                 brand,
                 model,
                 url: verified.url,
+                incompleteTCL: brand === 'tcl' && !page.tclSpecs?.size && !!page.doc.querySelector('#product-spec-component[data-api]'),
                 source: page.source,
                 fields,
                 recognized,
@@ -2770,7 +2923,7 @@
         }
 
         checkJob(job);
-        cacheSet(key, best);
+        if (!best.incompleteTCL) cacheSet(key, best);
         cacheSet('url:' + brand + ':' + model, best.url);
 
         log(
@@ -3107,6 +3260,15 @@
 
         const id = ourId || officialId;
 
+        if (id === 'speakers') {
+            const tidy = v => norm(v).replace(/\s/g,'').replace(/[х*]/g,'x').replace(/w/g,'вт');
+            if (tidy(a) === tidy(b)) return 'ok';
+        }
+        if (id === 'dts_virtual' && [a,b].every(v=>/^DTS Virtual[: ]\s*X$/i.test(v))) return 'ok';
+        if (id === 'freesync') {
+            const tidy = v => norm(v).replace(/премиум/g,'premium').replace(/про$/,'pro');
+            if (tidy(a) === tidy(b)) return 'ok';
+        }
         if (id === 'contrast') {
             const ratio = v => {
                 const m = v.match(/^(\d{1,3}(?:([ ,\.])\d{3})(?:\2\d{3})*|\d+)\s*[:：]\s*(\d+)$/);
@@ -3465,7 +3627,7 @@
             return fields.filter(f => f.id === 'hva_matrix');
         }
         const axis = {'ширина, см':'width','высота, см':'height','глубина, см':'depth'}[keyNorm(local.name)];
-        if (axis && fields.some(f=>f.id===axis && f.source?.startsWith('LG · '))) return fields.filter(f=>f.id===axis);
+        if (axis && fields.some(f=>f.id===axis && /^(LG|TCL) · /.test(f.source))) return fields.filter(f=>f.id===axis);
         const definition = identifyField(local.name);
         let matches = [];
 
