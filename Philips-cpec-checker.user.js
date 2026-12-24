@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      4.0.1
+// @version      4.1.0
 // @description  Сверка телевизоров Philips, Samsung, LG и TCL: Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -43,7 +43,7 @@
        01. НАСТРОЙКИ
     ========================================================= */
 
-    const VERSION = '4.0.1';
+    const VERSION = '4.1.0';
 
     const bxAdmin = location.pathname === '/bitrix/admin/iblock_element_edit.php' &&
         new URLSearchParams(location.search).get('IBLOCK_ID') === '1110';
@@ -1625,6 +1625,7 @@
             started: Date.now()
         };
         job.timer = setTimeout(() => {
+            job.timedOut=true;
             stopJob(job, 'Превышено время поиска');
         }, CONFIG.overallTimeout);
         return job;
@@ -1647,6 +1648,7 @@
             throw new Error(job?.reason || 'Проверка остановлена');
         }
         if (Date.now() - job.started > CONFIG.overallTimeout) {
+            job.timedOut=true;
             stopJob(job, 'Таймаут поиска');
             throw new Error(job.reason);
         }
@@ -4068,7 +4070,8 @@
     function buildRows(localSpecs, officialFields) {
         const rawRows = [];
         const used = new Set();
-        const locals = localSpecs.filter(local => !SKIP.test(local.name));
+        const locals = localSpecs.filter(local => !SKIP.test(local.name) ||
+            (local.compareCell && keyNorm(local.name)==='линейка'));
 
         for (const local of locals) {
             rawRows.push(buildSingleLocalRow(local, officialFields, used));
@@ -4232,6 +4235,7 @@
     }
 
     function restoreOriginals() {
+        clearCompareMarks();
         if (bxAdmin) bxClear();
         for (const [el, original] of ORIGINAL) {
             if (!el.isConnected) continue;
@@ -4337,6 +4341,10 @@
             const locals = [row.local, ...(row.duplicateLocals || [])];
             for (const local of locals) {
                 if (!local?.valueEl) continue;
+                if (lastResult?.compareMode) {
+                    markCompareCell(local.compareCell || local.valueEl,row);
+                    continue;
+                }
                 if (row.items?.length > 1 && listParts(local.value).length > 1) {
                     drawList(local, row);
                 } else {
@@ -4350,7 +4358,84 @@
        20. СТРАНИЦА СРАВНЕНИЯ
     ========================================================= */
 
+    // The header repeats the full carousel in each column. The params-ID
+    // controls identify the body columns, regardless of the visible slide.
+    function readCompareSliders(root) {
+        const cards = new Map();
+        for (const card of root.querySelectorAll('.compare__header .item-compare__slider-slide[data-id]')) {
+            const id = card.dataset.id;
+            const a = card.querySelector('a.item-compare__title');
+            if (!id || !a || cards.has(id)) continue;
+            const title = textOf(a) || textOf(card.querySelector('.item-compare__model'));
+            if (title) cards.set(id,{title,href:a.href,specs:[]});
+        }
+        const groups = [...root.querySelectorAll('.compare__body .subslider-compare__wrapper')].map(wrapper=>{
+            const slides = [...wrapper.children].filter(el=>el.matches('.subslide-compare:not(.swiper-slide-duplicate)'));
+            const ids = slides.map(el=>el.querySelector('input[name^="params-"]')?.name.slice(7) || el.dataset.id);
+            return {slides,ids,group:textOf(wrapper.closest('.accordeon')?.querySelector('.accordeon__title')) || 'Сравнение'};
+        });
+        const complete = ids=>ids.length===cards.size && new Set(ids).size===ids.length && ids.every(id=>cards.has(id));
+        const pathIds = location.pathname.split('/').filter(Boolean).pop()?.split('-') || [];
+        if (!cards.size) return [];
+        const order = groups.find(g=>complete(g.ids))?.ids || (complete(pathIds) ? pathIds : [...cards.keys()]);
+        for (const {slides,ids,group} of groups) {
+            if (slides.length!==order.length || ids.some((id,i)=>id && id!==order[i]) && !complete(ids)) return [];
+            slides.forEach((slide,i)=>{
+                const product = cards.get(ids[i] || order[i]);
+                for (const cell of slide.querySelectorAll('.subslide-compare__cell')) {
+                    const label = cell.querySelector('.subslide-compare__cell-title');
+                    const el = cell.querySelector('.subslide-compare__cell-value');
+                    const name = textOf(label).replace(/:$/,'');
+                    if (!name || !el) continue;
+                    let value = textOf(el,true);
+                    if (!value && el.querySelector('svg[viewBox="0 0 16 11"] path,svg[aria-label="Есть"]')) value='Есть';
+                    if (!value) value='—';
+                    product.specs.push({name,value,group,nameEl:label,valueEl:el,compareCell:cell});
+                }
+            });
+        }
+        return order.map(id=>cards.get(id)).filter(p=>p.specs.length);
+    }
+
+    const markedCompare = new Map();
+    function clearCompareMarks() {
+        for (const [el,{attrs,open}] of markedCompare) {
+            for (const [k,v] of attrs) v===null ? el.removeAttribute(k) : el.setAttribute(k,v);
+            el.removeEventListener('click',open);
+            el.removeEventListener('keydown',open);
+        }
+        markedCompare.clear();
+    }
+    function markCompareCell(el,row) {
+        if (!el?.isConnected || markedCompare.has(el)) return;
+        const product = currentProductForRow(row);
+        const state = STATUS[row.status];
+        const description = [product.model,row.name,state.title,row.off && 'Оф. сайт — '+translate(row.off)].filter(Boolean).join(' · ');
+        const attrs = new Map();
+        const props = {'data-pt-compare':row.status,title:description};
+        if (!el.querySelector('button,a,input,select,textarea')) {
+            Object.assign(props,{tabindex:'0',role:'button','aria-label':description+' · У нас — '+row.ours});
+        }
+        for (const [k,v] of Object.entries(props)) {
+            attrs.set(k,el.getAttribute(k));
+            el.setAttribute(k,v);
+        }
+        const open = event=>{
+            if (event.target.closest('a,button,input,select,textarea,label')) return;
+            if (event.type==='keydown') {
+                if (event.target!==el || !['Enter',' '].includes(event.key)) return;
+                event.preventDefault();
+            } else if (window.getSelection()?.toString()) return;
+            showDetails(row);
+        };
+        el.addEventListener('click',open);
+        el.addEventListener('keydown',open);
+        markedCompare.set(el,{attrs,open});
+    }
+
     function parseCompare() {
+        const root = document.querySelector('.compare__content');
+        if (root?.querySelector('.item-compare__slider-slide')) return readCompareSliders(root);
         const cards = [
             ...document.querySelectorAll(
                 '.comparison-card.comparison__items-card,.comparison-card,.compare-item'
@@ -4509,6 +4594,24 @@
     ========================================================= */
 
     GM_addStyle(`
+        [data-pt-compare] {
+            --pt-mark:#8495a4;
+            box-shadow:inset 3px 0 var(--pt-mark);
+            cursor:pointer;
+        }
+        [data-pt-compare="ok"] { --pt-mark:#13905e; }
+        [data-pt-compare="diff"] { --pt-mark:#d83346; background-color:#fff0f2; }
+        [data-pt-compare="partial"],[data-pt-compare="ambiguous"],[data-pt-compare="unknown"] { --pt-mark:#bd7405; }
+        [data-pt-compare]:hover,[data-pt-compare]:focus-visible { outline:2px solid var(--pt-mark); outline-offset:-2px; }
+        .subslide-compare__cell[data-pt-compare] { position:relative; }
+        .subslide-compare__cell[data-pt-compare]::before {
+            content:"?"; position:absolute; left:4px; top:3px; pointer-events:none;
+            color:var(--pt-mark); font:700 11px/12px Arial,sans-serif;
+        }
+        .subslide-compare__cell[data-pt-compare="ok"]::before { content:"✓"; }
+        .subslide-compare__cell[data-pt-compare="diff"]::before { content:"×"; }
+        .subslide-compare__cell[data-pt-compare="partial"]::before { content:"≈"; }
+
         .pt361-value-wrap {
             display:flex !important;
             flex-direction:column !important;
@@ -5142,7 +5245,14 @@
             }
             @keyframes spin { to { transform:rotate(360deg); } }
 
+            .compareTabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+            .compareTabs button { max-width:100%; overflow-wrap:anywhere; }
+            #panel {max-height:calc(100dvh - 82px)}
             @media(max-width:650px) {
+                .header,.footer {padding:6px; gap:4px; flex-wrap:wrap}
+                .header .btn,.footer .btn {padding:5px 7px;font-size:11px}
+                .urlrow input {min-width:0;flex-basis:100%}
+                .card {padding:10px}
                 #panel { right:6px; bottom:70px; width:calc(100vw - 12px); }
                 #content { padding:9px; }
                 table { min-width:620px; }
@@ -5282,6 +5392,7 @@
         }
 
         $('modalBody').innerHTML = `
+            ${lastResult?.compareMode ? '<div class="muted">'+esc(product.title)+'</div>' : ''}
             <div class="card-title">${esc(row.name)}</div>
             <div style="color:${state.color};font-weight:800">${state.icon} ${esc(state.title)}</div>
 
@@ -5314,6 +5425,7 @@
 
         $('modal').classList.add('open');
 
+        $('modalBody').scrollTop=0;
         $('copyOriginal').onclick = () => {
             copyText(row.off || '');
             toast('Оригинал скопирован');
@@ -5520,13 +5632,21 @@
         `;
     }
 
+    let compareTab = -1;
     function render() {
         if (!lastResult) return;
         DETAILS_ROWS.length = 0;
 
-        const html = lastResult.products
-            .map((product, index) => renderProduct(product, index))
-            .join('');
+        const {products,compareMode} = lastResult;
+        const tabs = compareMode && products.length>1;
+        const tab = (i,label)=>'<button class="btn small '+(compareTab===i?'active':'')+'" data-compare-tab="'+i+'">'+esc(label)+'</button>';
+        const nav = tabs ? '<div class="compareTabs">'+tab(-1,'Все товары')+products.map((p,i)=>{
+            const count = p.rows.filter(r=>r.status==='diff').length;
+            return tab(i,(p.model||p.title)+' · '+(p.official?.ok ? 'расхождений '+count : 'не проверено'));
+        }).join('')+'</div>' : '';
+        const hint = compareMode ? '<div class="muted" style="margin-bottom:10px">Сверены в том числе скрытые строки. Чтобы увидеть все отметки на сайте, отключите «Только отличия». Нажмите на ячейку для подробностей.</div>' : '';
+        const html = nav + hint + products.map((product,index)=>
+            !tabs || compareTab===-1 || compareTab===index ? renderProduct(product,index) : '').join('');
 
         setContent(`
             ${html}
@@ -5537,6 +5657,14 @@
         `);
 
         if (bxAdmin) bxBind();
+        shadow.querySelectorAll('[data-compare-tab]').forEach(button=>{
+            button.onclick=()=>{
+                compareTab=Number(button.dataset.compareTab);
+                currentFilter='all';
+                render();
+                $('content').scrollTop=0;
+            };
+        });
         shadow.querySelectorAll('[data-filter]').forEach(button => {
             button.onclick = () => {
                 const scrollTop = $('content').scrollTop;
@@ -5648,10 +5776,12 @@
         restoreOriginals();
 
         LOG.length = 0;
+        compareTab = -1;
         lastResult = null;
         currentFilter = 'all';
 
-        const job = createJob();
+        let job = createJob();
+        const runStart = job.started;
         activeJob = job;
         setBusy(true);
         setStatus('Выполняется сверка…', '#ffb547');
@@ -5681,6 +5811,11 @@
             }
 
             for (let i = 0; i < products.length; i++) {
+                if (compareMode && i && (!job.stopped || job.timedOut)) {
+                    clearTimeout(job.timer);
+                    job = createJob();
+                    activeJob = job;
+                }
                 const product = products[i];
                 product.rows = [];
                 product.brand = detectBrand(product.specs, product.title, product.href);
@@ -5760,7 +5895,7 @@
                 if (product.official?.ok) highlightRows(product.rows);
             }
 
-            log('[FINISHED] duration=' + ((Date.now() - job.started) / 1000).toFixed(1) + 's');
+            log('[FINISHED] duration=' + ((Date.now() - runStart) / 1000).toFixed(1) + 's');
             render();
             updateFinalStatus();
         } catch (e) {
