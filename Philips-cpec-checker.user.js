@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      3.7.0
+// @version      3.7.1
 // @description  Сверка телевизоров Philips, Samsung, LG и TCL: Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -43,10 +43,10 @@
        01. НАСТРОЙКИ
     ========================================================= */
 
-    const VERSION = '3.7.0';
+    const VERSION = '3.7.1';
 
     const CONFIG = {
-        cachePrefix: 'pt370_',
+        cachePrefix: 'pt371_',
         cacheTTL: 12 * 60 * 60 * 1000,
         requestTimeout: 16000,
         readerTimeout: 35000,
@@ -311,6 +311,7 @@
     function clearCache() {
         let removed = 0;
         const prefixes = [
+            'pt371_off:', 'pt371_url:', 'pt371_raw:',
             'pt370_off:', 'pt370_url:', 'pt370_raw:',
             'pt361_off:',
             'pt361_url:',
@@ -356,7 +357,7 @@
         philips:
             /\b(\d{2,3}(?:PUS|PQS|PML|OLED|PHD|PUT|PMS|MLED|HFL|THE|PFS|PFT|PFL|PHS|PHT)\d{3,5}(?:[\/_-]\d{2})?)\b/i,
         samsung:
-            /\b((?:QE|UE|GU|TQ|GQ|UA|LS|QN)\d{2,3}[A-Z0-9]{4,16})\b/i,
+            /\b((?:LH|QE|UE|GU|TQ|GQ|UA|LS|QN)\d{2,3}[A-Z0-9]{4,16})\b/i,
         lg:
             /\b((?:OLED\d{2,3}|QNED\d{2,3}|\d{2,3}(?:QNED|NANO|UR|UQ|UP|UM|UN|SM|SK|SJ|ART|UT|NU|UA|QN|LX|LR|LM|UK|UJ|UHD|NQ))[A-Z0-9]{2,14})\b/i,
         tcl:
@@ -401,7 +402,7 @@
             .join(' ');
         const source = [title, url, modelFields].join(' ');
 
-        const slugBrand = safeDecode(url || '').match(/televizor-(philips|lg|samsung|tcl)-/i);
+        const slugBrand = safeDecode(url || '').match(/(?:televizor|professionalnyy-displey(?:-[a-z0-9]+)?)-(philips|lg|samsung|tcl)-/i);
         if (slugBrand) return slugBrand[1].toLowerCase();
         if (MODEL_RE.philips.test(source)) return 'philips';
 
@@ -1110,23 +1111,30 @@
     }
 
     const tvAliases = {
-        diag: ['Размер экрана','Размер экрана (дюймы)','Диагональ телевизора (в дюймах)','Screen Size','Screen Size (inch)'],
-        resolution: ['Разрешение','Разрешение дисплея','Display Resolution','Screen Resolution'],
+        brightness: ['Яркость (среднее значение)', 'Brightness (Typ.)', 'Parlaklık (Tip.)'],
+        view_angle: ['Угол обзора (Г/В)'],
+        hdcp: ['Версия HDCP'],
+        mains: ['Блок питания'],
+        max_power: ['Энергопотребление (максимальное значение)'],
+        standby_power: ['Энергопотребление (в режиме ожидания)'],
+        ethernet: ['Вход RJ45'],
+        diag: ['Size (Inch)', 'Размер экрана','Размер экрана (дюймы)','Диагональ телевизора (в дюймах)','Screen Size','Screen Size (inch)'],
+        resolution: ['Çözünürlük','Разрешение','Разрешение дисплея','Display Resolution','Screen Resolution'],
         refresh: ['Частота обновления экрана','Частота обновления','Частота обновления матрицы','Refresh Rate','Native Refresh Rate'],
         picture_processor: ['Тип процессора','Процессор обработки изображения','Picture Engine'],
         audio_power: ['Вых. мощность звука (ср.кв.значение)','Мощность звука','Sound Output (RMS)','Audio Output'],
         speakers: ['Система динамиков','Speaker System'],
-        os: ['Операционная система (ОС)','Операционная система Smart TV','Operating System (OS)'],
-        hdmi_count: ['HDMI-вход','HDMI Input','Входы HDMI','Количество разъемов HDMI'],
-        usb_count: ['USB-вход','USB Input','Входы USB','Количество разъемов USB'],
+        os: ['Версия ОС','Операционная система (ОС)','Операционная система Smart TV','Operating System (OS)'],
+        hdmi_count: ['Вход HDMI','HDMI In','HDMI Girişi','HDMI-вход','HDMI Input','Входы HDMI','Количество разъемов HDMI'],
+        usb_count: ['USB (Ver.)','USB-вход','USB Input','Входы USB','Количество разъемов USB'],
         hdmi_arc: ['Обратный звуковой канал (HDMI)','HDMI с каналом возврата звука'],
         bluetooth: ['Поддержка Bluetooth','Bluetooth Support'],
-        vesa: ['Крепление VESA (ШxВ)','VESA Spec','VESA Mounting (W x H)'],
+        vesa: ['Настенный кронштейн VESA','VESA Compatible','VESA Uyumluluğu','Крепление VESA (ШxВ)','VESA Spec','VESA Mounting (W x H)'],
         typical_power: ['Потребляемая мощность (типичное значение)'],
         dims_stand: ['Set Size with Stand (WxHxD)','TV Dimensions with Stand (WxHxD)'],
         dims_no_stand: ['Set Size without Stand (WxHxD)','TV Dimensions without Stand (WxHxD)'],
-        weight_stand: ['Set Weight with Stand','TV Weight with Stand'],
-        weight: ['Set Weight without Stand','TV Weight without Stand']
+        weight_stand: ['Stantlı Ağırlık','Set Weight with Stand','TV Weight with Stand'],
+        weight: ['Stantsız Ağırlık','Set Weight without Stand','TV Weight without Stand']
     };
     for (const [id, names] of Object.entries(tvAliases)) {
         for (const name of names) if (!FIELD_MAP.has(keyNorm(name))) FIELD_MAP.set(keyNorm(name), FIELD_BY_ID.get(id));
@@ -1499,14 +1507,23 @@
         ].filter(Boolean);
 
         const found = unique(strongSources.flatMap(v => modelTokens(v, brand)));
-        const canonicalModels = canonical ? modelTokens(safeDecode(canonical), brand) : [];
+        const canonicalModels = canonical ? modelTokens(safeDecode(new URL(canonical).pathname), brand) : [];
 
         // У TCL заголовок часто содержит только серию. Используем конечный
         // адрес конкретной диагонали, но не имя из поисковой строки.
         if (brand !== 'philips') {
             const path = safeDecode(new URL(page.url).pathname);
             if (/\/(search|support|support-tv|compare)(\/|$)/i.test(path)) return {ok:false, why:'Не товарная карточка'};
-            if (!canonicalModels.length && (!canonical || new URL(canonical).pathname.replace(/\/$/, '') === new URL(page.url).pathname.replace(/\/$/, '')) && /\/(tvs|televisions|lifestyle-tvs)\//i.test(path)) {
+            const samePath = !canonical || new URL(canonical).pathname.replace(/\/$/, '') === new URL(page.url).pathname.replace(/\/$/, '');
+            if (brand === 'tcl' && !canonicalModels.length && !samePath && !found.length) {
+                const end = path.replace(/\/$/, '').split('/').pop();
+                const family = new URL(canonical).pathname.replace(/\/$/, '').split('/').pop();
+                if (normalizeModel(brand,end) === model && normalizeModel(brand,family) === model.replace(/^\d{2,3}/,'')) {
+                    const labels = doc.querySelectorAll('h1,h2,[class*="model" i],[class*="sku" i]');
+                    if ([...labels].some(el => !el.closest('a,nav,footer,aside') && normalizeModel(brand, textOf(el)) === model)) found.push(model);
+                }
+            }
+            if (!canonicalModels.length && samePath && /\/(tvs|televisions|lifestyle-tvs|smart-signage|commercial-tvs)\//i.test(path)) {
                 const end = path.replace(/\/$/, '').split('/').pop();
                 const ids = modelTokens(end, brand);
                 if (ids.length === 1 && (brand !== 'tcl' || normalizeModel(brand,end) === ids[0])) {
@@ -2010,6 +2027,24 @@
     }
 
     function parseSamsungDOM(doc, collector) {
+        // В Business параметры идут списком, в том числе без разметки таблицы.
+        const labels = ['Диагональ','Тип матрицы','Разрешение','Яркость (среднее значение)',
+            'Контрастность','Угол обзора (Г/В)','Вход HDMI','Версия HDCP','USB','Вход RJ45',
+            'WiFi','Bluetooth','Блок питания','Энергопотребление (максимальное значение)',
+            'Энергопотребление (в режиме ожидания)','Размеры в упаковке (ШxВxГ)',
+            'Вес в упаковке','Настенный кронштейн VESA','Версия ОС'];
+        if (/\bLH\d{2,3}[A-Z0-9]{4,16}\b/i.test(doc.title + ' ' + textOf(doc.querySelector('h1')))) {
+            for (const li of doc.querySelectorAll('li')) {
+                if (li.querySelector('li') || li.closest('header,footer,nav,aside') || li.childElementCount > 6) continue;
+                const line = clean([...li.childNodes].map(n => n.textContent).join(' '));
+                if (line.length > 150) continue;
+                const name = labels.find(n => line.startsWith(n + ' ') || line.startsWith(n + ':'));
+                if (!name) continue;
+                const value = line.slice(name.length).replace(/^[:\s]+/, '');
+                if (value.startsWith('(') || !value || (name === 'USB' && !/^\d{1,2}$/.test(value))) continue;
+                collector.add({name, value, source:'Samsung Business'});
+            }
+        }
         doc.querySelectorAll('.pdd32-product-spec__content-item').forEach(item => {
             const name = textOf(item.querySelector('.pdd32-product-spec__content-item-title'));
             const value = [...item.querySelectorAll('.pdd32-product-spec__content-item-desc')]
@@ -2106,7 +2141,11 @@
             if (/^Dolby Atmos$/i.test(t)) add('dolby_atmos', 'Да');
             if (/^(Google TV|Android TV)$/i.test(t)) add('os', t);
             if (/^AMD FreeSync( Premium( Pro)?)?$/i.test(t)) add('freesync', t);
-            if (/^(Игровая панель|Game Bar)$/i.test(t)) add('gamebar', 'Да');
+            if (/^(Игровая панель|Game ?Bar)$/i.test(t)) add('gamebar', 'Да');
+            add('refresh', t.match(/(?:^|\/\s*)(\d+\s*Hz)\s+Native Refresh Rate$/i)?.[1]);
+            add('panel', t.match(/^(HVA(?: Pro)?) Panel$/i)?.[1]);
+            add('picture_processor', t.match(/^(TSR AiPQ) Processor$/i)?.[1]);
+            add('audio', t.match(/^(ONKYO [0-9.]+ Hi-Fi System)$/i)?.[1]);
             add('refresh', t.match(/^(?:Собственная частота обновления|Native Refresh Rate)\s*:?\s*(\d+\s*(?:Гц|Hz))$/i)?.[1]);
             add('picture_processor', t.match(/^(?:Процессор )?(AiPQ(?: [a-z0-9.]+){0,3})(?: Processor)?$/i)?.[1]);
         }
@@ -2212,7 +2251,13 @@
     function otherCandidates(brand, model) {
         const m = model.toLowerCase();
         if (brand === 'lg') {
+            const hotel = /^\d{2,3}[a-z]{2}\d{3,4}h[a-z0-9]*$/.test(m);
             return [
+                ...(hotel ? [
+                    `https://www.lg.com/ru/business/hotel-tv/lg-${m}`,
+                    `https://www.lg.com/za/business/commercial-display/commercial-tv/hotel-tv/${m}/`,
+                    `https://www.lg.com/tr/business/ticari-ekranlar/ticari-tv/otel-tv/${m}/`
+                ] : []),
                 `https://www.lg.com/ru/televisions/lg-${m}`,
                 `https://www.lg.com/ru/televisions/lg-${m}-aru`,
                 `https://www.lg.com/ru/tvs/lg-${m}`,
@@ -2224,10 +2269,29 @@
             return [
                 `https://www.tcl.com/ru/ru/tvs/${slug}`,
                 `https://www.tcl.com/ru/ru/tvs/${slug.replace(/-/g,'')}`,
-                `https://www.tcl.com/global/en/tvs/${slug}`
+                `https://www.tcl.com/uk/en/tvs/${slug}`,
+                `https://www.tcl.com/global/en/tvs/${slug}`,
+                `https://www.tcl.com/eu/en/tvs/${slug}`
             ];
         }
         if (brand === 'samsung') {
+            // Профессиональные панели Samsung продаются в разделе Business.
+            if (m.startsWith('lh')) {
+                const qm = m.match(/^lh(\d{2,3})(q[bmh][a-z])/);
+                const be = m.match(/^lh(\d{2,3})(be[a-z])([a-z])/);
+                const urls = [];
+                for (const country of ['ru', 'kz_ru']) {
+                    const root = 'https://www.samsung.com/' + country + '/business/';
+                    const signage = root + 'smart-signage/uhd-4k-signage/';
+                    if (qm) urls.push(signage + 'crystal-uhd-signage-' + qm[2] + '-' + m + '/');
+                    if (be) {
+                        const family = 'business-tv-' + be[2] + '-' + be[3];
+                        urls.push(signage + family + '-' + m + '/',
+                            root + 'commercial-tvs/business-tv/' + family + '-' + be[1] + '-inch-4k-uhd-' + m + '/');
+                    }
+                }
+                return urls;
+            }
             const parts = m.match(/^(qe|ue|gu|tq|gq|ua|ls|qn)(\d{2,3})(.+)$/);
             if (!parts) return [];
             const size = parts[2];
@@ -2437,6 +2501,7 @@
             ]).slice(0, CONFIG.maxCandidates);
 
         let lastReason = 'Карточка не найдена';
+        let incomplete = null;
         let best = null;
         const tried = new Set();
 
@@ -2481,6 +2546,7 @@
 
             if (technical < min) {
                 lastReason = 'Недостаточно распознанных характеристик: ' + technical;
+                if (!incomplete || incomplete.count < technical) incomplete = {url:verified.url, count:technical};
                 return null;
             }
 
@@ -2538,6 +2604,20 @@
             }
         }
 
+        if (!best && incomplete && brand !== 'philips') {
+            return {ok:false, brand, model, reference:incomplete.url,
+                why:'Карточка найдена, но распознано полей: ' + incomplete.count + '. Полная сверка недоступна.'};
+        }
+        if (!best && !manualUrl && brand === 'samsung' && /^LH/.test(model)) {
+            const locale = model.includes('BEDH') ? 'kz_ru' : 'ru';
+            const url = 'https://www.samsung.com/' + locale + '/support/model/' + model + '/';
+            const support = await getOfficialPage(url, brand, job);
+            if (support && modelTokens([support.title, textOf(support.doc.querySelector('h1'))].join(' '),brand).includes(model)) {
+                log('[SUPPORT ONLY] ' + model + ' ' + support.url);
+                return {ok:false, brand, model, reference:support.url,
+                    why:'Samsung подтверждает модель в разделе поддержки. Таблицу характеристик для этой модификации получить не удалось.'};
+            }
+        }
         if (!best) {
             return {
                 ok: false,
@@ -2585,6 +2665,8 @@
 
     function portCount(value) {
         const n = norm(value);
+        const quantity = n.match(/^(?:evet|yes)\s*\((\d+)\s*(?:adet|pcs)\)$/);
+        if (quantity) return Number(quantity[1]);
         const labelled = n.match(/^(\d{1,2})\s*(?:шт\.?\s*:|x\s*(?:usb|hdmi)\b)/);
         if (labelled) return Number(labelled[1]);
         const m = n.match(
@@ -4767,7 +4849,8 @@
                     Официальных полей: <b>${official.fields.length}</b>
                     · Распознано: <b>${official.recognized}</b>
                     ${official.fields.some(f => f.source === 'TCL · заголовок функции') ? '<br>Часть данных TCL взята из заголовков функций. Проверьте неполные данные вручную.' : ''}
-                    ${official.url.includes('tcl.com/global/') ? '<br>Источник TCL — международная версия. Комплектация может отличаться.' : ''}
+                    ${product.brand !== 'philips' && !new URL(official.url).pathname.startsWith('/ru/')
+                        ? '<br>Другой регион (' + esc(new URL(official.url).pathname.split('/')[1].toUpperCase()) + '). Комплектация может отличаться.' : ''}
                     · Источник: <b>${esc(sources.join(', '))}</b>
                     · Загрузка: <b>${official.cacheHit ? 'Кэш' : esc(official.source)}</b>
                 </div>
@@ -4804,7 +4887,9 @@
             </div>
             ${official.ok
                 ? `${renderStats(product.rows)}${renderTable(product.rows)}${renderOfficialFields(official.fields)}`
-                : `<div class="warning">${esc(official.why || 'Не удалось получить характеристики')}</div>`}
+                : `<div class="warning">${esc(official.why || 'Не удалось получить характеристики')}
+                    ${official.reference && isOfficialUrl(official.reference, product.brand)
+                        ? `<br><a href="${esc(official.reference)}" target="_blank" rel="noopener noreferrer">Открыть источник производителя ↗</a>` : ''}</div>`}
         `;
     }
 
