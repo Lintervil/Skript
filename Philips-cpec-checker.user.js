@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      4.0.0
+// @version      4.0.1
 // @description  Сверка телевизоров Philips, Samsung, LG и TCL: Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -43,7 +43,7 @@
        01. НАСТРОЙКИ
     ========================================================= */
 
-    const VERSION = '4.0.0';
+    const VERSION = '4.0.1';
 
     const bxAdmin = location.pathname === '/bitrix/admin/iblock_element_edit.php' &&
         new URLSearchParams(location.search).get('IBLOCK_ID') === '1110';
@@ -563,6 +563,9 @@
     function bxClear() {
         document.querySelectorAll('[data-pt-bx-mark]').forEach(e=>e.remove());
     }
+    function bxDisplay(value) {
+        return showTranslation ? translate(value) : value;
+    }
     function bxPaint(rows) {
         bxClear();
         for (const row of rows) {
@@ -574,7 +577,8 @@
             const state = STATUS[row.status];
             b.style.cssText='display:block;margin:6px 0;padding:5px 9px;border:1px solid #cad6df;border-left:4px solid '+state.color+
                 ';border-radius:5px;background:#f4f9fc;color:#163548;font:12px/1.45 Arial;text-align:left;cursor:pointer;max-width:480px;overflow-wrap:anywhere';
-            b.textContent=state.icon+' '+state.title+(row.off?' · Оф. сайт — '+row.off:'');
+            b.textContent=state.icon+' '+state.title+(row.off?' · Оф. сайт — '+bxDisplay(row.off):'');
+            if (row.off) b.title = row.off;
             b.onclick=event=>{event.stopPropagation();bxPreview([row],true)};
             f.tr.cells[1].appendChild(b);
         }
@@ -632,7 +636,7 @@
         $('modalBody').innerHTML='<div class="card-title">'+(single?'Правка характеристики':'Проверка изменений · '+rows.length)+'</div>'+
             '<div class="warning">Проверьте модель, регион и единицы измерения. Изменения попадут только в форму Битрикса.</div>'+
             rows.map((r,i)=>'<div class="value-box"><b>'+esc(r.name)+'</b><br>Сейчас — '+esc(r.ours||'пусто')+
-                '<br>Официальный сайт — '+esc(r.off||'нет данных')+(edit?'':'<br>Внести — '+esc(bxValue(changes[i].f,changes[i].after??changes[i].before)))+'</div>').join('')+
+                '<br>Официальный сайт — <span title="'+esc(r.off||'')+'">'+esc(bxDisplay(r.off)||'нет данных')+'</span>'+(edit?'':'<br>Внести — '+esc(bxValue(changes[i].f,changes[i].after??changes[i].before)))+'</div>').join('')+
             (edit?'<label>'+hint+(row.bxNext==null?'Укажите значение вручную':'Значение для Битрикса')+control+'</label>':'')+
             '<div id="bxError" style="color:#ffb547;margin:10px 0"></div><button id="bxCancel" class="btn">Закрыть</button> '+
             (edit||!single?'<button id="bxCommit" class="btn primary">Внести в форму</button>':'');
@@ -1494,6 +1498,27 @@
     ========================================================= */
 
     const TRANSLATIONS = [
+        [/(?:съвместим[ао]? с|compatible with)\s*hdr\s*10\s*\+|hdr\s*10\s*\+\s*compatible/gi, 'Поддержка HDR10+'],
+        [/^evet(?=\s|$)/i, 'Да'],
+        [/^(?:hayır|hayir|yok)$/i, 'Нет'],
+        [/(\d+)\s*adet\b/gi, '$1 шт.'],
+        [/(\d+)\s*[- ]sided$/i, '$1-сторонняя'],
+        [/audio return channel/gi, 'Обратный звуковой канал'],
+        [/on all hdmi ports/gi, 'на всех портах HDMI'],
+        [/yes on all hdmi\b/gi, 'Да, на всех портах HDMI'],
+        [/yes on hdmi\s*(\d+)/gi, 'Да, на HDMI $1'],
+        [/dual band/gi, 'Два диапазона'],
+        [/full[- ]range speakers/gi, 'широкополосные динамики'],
+        [/auto switch-off timer/gi, 'Таймер автоотключения'],
+        [/eco mode/gi, 'Экономичный режим'],
+        [/light sensor/gi, 'Датчик освещённости'],
+        [/works with/gi, 'Работает с'],
+        [/(\d)\s*inch(?:es)?\b/gi, '$1″'],
+        [/(\d)\s*Hz\b/gi, '$1 Гц'],
+        [/(\d)\s*W(?:att)?\b/gi, '$1 Вт'],
+        [/(\d)\s*kg\b/gi, '$1 кг'],
+        [/(\d)\s*mm\b/gi, '$1 мм'],
+        [/(\d)\s*cm\b/gi, '$1 см'],
         [/готовност за автоматично калибриране с calman и ръчно калибриране/gi, 'Готовность к автоматической калибровке с Calman и ручная калибровка'],
         [/готовност за автоматично калибриране с calman/gi, 'Готовность к автоматической калибровке с Calman'],
         [/ръчно калибриране/gi, 'Ручная калибровка'],
@@ -1501,7 +1526,6 @@
         [/вградена memc\s*\/\s*frc/gi, 'Встроенный MEMC / FRC'],
         [/вграден memc\s*\/\s*frc/gi, 'Встроенный MEMC / FRC'],
         [/built-in memc\s*\/\s*frc/gi, 'Встроенный MEMC / FRC'],
-        [/съвместим с hdr\s*10\s*\+/gi, 'Поддержка HDR10+'],
         [/съвместим с/gi, 'Совместим с'],
         [/съвместима с/gi, 'Совместима с'],
         [/crystal clear/gi, 'Кристальная прозрачность'],
@@ -5780,7 +5804,10 @@
         showTranslation = !showTranslation;
         GM_setValue('pt361_translation', showTranslation);
         syncSettings();
-        if (lastResult && !activeJob) render();
+        if (lastResult && !activeJob) {
+            if (bxAdmin) bxPaint(lastResult.products[0]?.rows || []);
+            render();
+        }
         toast(showTranslation ? 'Перевод включён' : 'Перевод выключен');
     };
 
