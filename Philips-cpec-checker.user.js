@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      3.8.0
+// @version      3.8.1
 // @description  Сверка телевизоров Philips, Samsung, LG и TCL: Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -43,10 +43,10 @@
        01. НАСТРОЙКИ
     ========================================================= */
 
-    const VERSION = '3.8.0';
+    const VERSION = '3.8.1';
 
     const CONFIG = {
-        cachePrefix: 'pt380_',
+        cachePrefix: 'pt381_',
         cacheTTL: 12 * 60 * 60 * 1000,
         requestTimeout: 16000,
         readerTimeout: 35000,
@@ -153,7 +153,7 @@
             .trim();
 
     const keyNorm = value =>
-        norm(value)
+        norm(value).replace(/\u0307/g, '')
             .replace(/\*/g, '')
             .replace(/:$/, '')
             .replace(/\s+/g, ' ')
@@ -311,6 +311,7 @@
     function clearCache() {
         let removed = 0;
         const prefixes = [
+            'pt381_off:', 'pt381_url:', 'pt381_raw:',
             'pt380_off:', 'pt380_url:', 'pt380_raw:',
             'pt371_off:', 'pt371_url:', 'pt371_raw:',
             'pt370_off:', 'pt370_url:', 'pt370_raw:',
@@ -362,7 +363,7 @@
         lg:
             /\b((?:OLED\d{2,3}|QNED\d{2,3}|\d{2,3}(?:QNED|NANO|UR|UQ|UP|UM|UN|SM|SK|SJ|ART|UT|NU|UA|QN|LX|LR|LM|UK|UJ|UHD|NQ))[A-Z0-9]{2,14})\b/i,
         tcl:
-            /\b(\d{2,3}[CPVXSAQM]\d[A-Z0-9]{1,8}(?:[ -]PRO)?)\b/i
+            /\b(\d{2,3}(?:RM|[CPVXSAQM])\d[A-Z0-9]{1,8}(?:[ -]PRO)?)\b/i
     };
 
     const BRAND_NAMES = {
@@ -1137,6 +1138,15 @@
         FIELD_DEFINITIONS.push(['tv_' + keyNorm(name), name, 'feature', []]);
     }
 
+    FIELD_DEFINITIONS.push(
+        ['safety_certs','Сертификаты безопасности','list',[]],
+        ['lg_eco','Экономичный режим','feature',['Enerji Tasarrufu Modu']],
+        ['screen_share','Screen Share','feature',[]],
+        ['ci14','Разъем для карточки CI+(1.4)','feature',[]],
+        ['scan_h','Частота развертки по горизонтали','text',['Частота развертки по горизонтали, кГц']],
+        ['scan_v','Частота развертки по вертикали','text',[]],
+        ['pixel_clock','Частота синхронизации пикселей','text',['Частота синхронизации пикселей, МГц']]
+    );
     const FIELD_MAP = new Map();
     const FIELD_BY_ID = new Map();
 
@@ -1181,6 +1191,19 @@
         weight_stand: ['Stantlı Ağırlık','Set Weight with Stand','TV Weight with Stand'],
         weight: ['Stantsız Ağırlık','Set Weight without Stand','TV Weight without Stand']
     };
+    const regionalAliases = {
+        dims_stand:['Stantlı Boyut (G x Y x D)'], dims_no_stand:['Stantsız Boyut (G x Y x D)'],
+        dims_pack:['Sevkiyat Boyutu (G x Y x D)'], weight_pack:['Sevkiyat Ağırlığı'],
+        browser:['Web Tarayıcı'], os:['webOS sürümü'], bt_audio:['Bluetooth Ses Oynatma'],
+        audio_power:['Hoparlör (Ses Çıkışı)','Мощность аудиосистемы, Вт'],
+        ['tv_' + keyNorm('Синхронизация звука (LG Sound Sync)')]:['LG Ses Senkronizasyonu'],
+        rf_count:['RF Girişi'], easylink:['Simplink (HDMI-CEC) (Sürüm)','Simplink (HDMI CEC)'],
+        hdmi_arc:['HDMI-ARC'], standby_power:['Bekleme Güç Tüketimi'],
+        typical_power:['Güç Tüketimi (Tip.)'], max_power:['Güç Tüketimi (Maks)'],
+        mains:['Güç Kaynağı (Voltaj, Hz)'], view_angle:['Угол обзора, ° (горизонталь/ вертикаль)'],
+        memory:['Объем встроенной флеш-памяти','Объем памяти, Гб (флэш память)']
+    };
+    for (const [id, names] of Object.entries(regionalAliases)) (tvAliases[id] ||= []).push(...names);
     for (const [id, names] of Object.entries(tvAliases)) {
         for (const name of names) if (!FIELD_MAP.has(keyNorm(name))) FIELD_MAP.set(keyNorm(name), FIELD_BY_ID.get(id));
     }
@@ -2192,9 +2215,12 @@
             if (!value || collector.fields.some(f => f.id === id)) return;
             collector.add({ name: FIELD_BY_ID.get(id).title, value, source: 'TCL · описание функций' });
         };
-        for (const el of doc.querySelectorAll('h2,h3,h4,h5')) {
+        for (const el of doc.querySelectorAll('h1,h2,h3,h4,h5')) {
             if (el.closest('nav,footer,aside,[class*="recommend"],[class*="related"]')) continue;
             const t = textOf(el).replace(/[™®*]/g,'').trim();
+            if (/^TCL .*\bMini[ -]LED TV$/i.test(t)) add('backlight','Mini LED');
+            const peak = t.match(/^Up to HDR\s+(\d+)\s*nits$/i);
+            if (peak) add('brightness',peak[1]+' нит (пиковая)');
             if (/^Dolby Atmos$/i.test(t)) {
                 add('audio_codec', 'Dolby Atmos');
             }
@@ -2252,6 +2278,37 @@
         }
     }
 
+    function enrichTVFields(fields, brand, model) {
+        const extra = [];
+        const get = name => fields.find(f => keyNorm(f.originalName) === keyNorm(name));
+        const add = (name, value, sources) => {
+            const def = identifyField(name);
+            if (!value || fields.some(f => def ? f.id === def.id : keyNorm(f.originalName) === keyNorm(name))) return;
+            extra.push({id:def?.id || '', canonical:def?.title || name, originalName:name,
+                type:def?.type || 'text', value, code:'', source:brand.toUpperCase() + ' · ' + sources.join(' / ')});
+        };
+        if (brand === 'samsung' && /^LH/i.test(model)) {
+            for (const [key,id] of [['Размеры (ШxВxГ)','dims_no_stand'],['Вес','weight']]) {
+                const f = get(key), def = FIELD_BY_ID.get(id);
+                if (f && !f.id) Object.assign(f,{id,type:def.type,canonical:def.title});
+            }
+        }
+        if (brand !== 'lg') return fields;
+        const yes = key => featureBoolean(get(key)?.value) === true;
+        const combine = (name, pairs) => {
+            const present = pairs.filter(([key]) => yes(key));
+            add(name,present.map(x=>x[1]).join('; '),present.map(x=>x[0]));
+        };
+        combine('Поддержка HDR',[['HDR_HLG (Hybrid Log Gamma)','HLG'],['HDR_HDR 10 Pro','HDR10 Pro']]);
+        combine('Дополнительно',[['Kulaklık Çıkışı','Выход для наушников'],['Dijital Ses Çıkışı (Optik)','Оптический выход']]);
+        if (/^EVET\s*\(CI\+\s*1[.,]4\b/i.test(get('CI Slot')?.value))
+            add('Разъем для карточки CI+(1.4)','Есть',['CI Slot']);
+        const dims = fields.find(f=>f.id==='dims_no_stand');
+        const parts = dims?.value.match(/^([\d.,]+)\s*[x×х]\s*([\d.,]+)\s*[x×х]\s*([\d.,]+)\s*(mm|мм)$/i);
+        if (parts) ['width','height','depth'].forEach((id,i)=>add(FIELD_BY_ID.get(id).title,parts[i+1]+' мм',[dims.originalName]));
+        return fields.concat(extra);
+    }
+
     function extractOfficialFields(page, brand, model) {
         const collector = createCollector();
 
@@ -2274,7 +2331,7 @@
         if (brand !== 'philips') parseTVSpecs(page.doc, collector, brand);
         if (brand === 'tcl') parseTCLHeadings(page.doc, collector);
 
-        const fields = collector.fields;
+        const fields = enrichTVFields(collector.fields, brand, model);
         const recognized = fields.filter(f => f.id);
 
         log(
@@ -2347,12 +2404,15 @@
         }
         if (brand === 'tcl') {
             const slug = m.replace(/ /g, '-');
+            const eu = 'https://www.tcl.com/eu/en/tvs/' + slug;
+            const rm = /^\d{2,3}rm/.test(slug);
             return [
+                ...(rm ? [eu] : []),
                 `https://www.tcl.com/ru/ru/tvs/${slug}`,
                 `https://www.tcl.com/ru/ru/tvs/${slug.replace(/-/g,'')}`,
                 `https://www.tcl.com/uk/en/tvs/${slug}`,
                 `https://www.tcl.com/global/en/tvs/${slug}`,
-                `https://www.tcl.com/eu/en/tvs/${slug}`
+                ...(rm ? [] : [eu])
             ];
         }
         if (brand === 'samsung') {
@@ -2731,6 +2791,8 @@
 
     function featureBoolean(value) {
         const n = norm(value);
+        if (/^evet$/.test(n)) return true;
+        if (/^(hayır|hayir|yok)$/.test(n)) return false;
         if (
             /^(да|есть|yes|true|так|поддерживается|поддерживает|включено|встроен|встроена|встроено|имеется|присутствует|в наличии|доступно|доступен|предусмотрено|available|supported|included|\+|●)$/.test(n)
         ) {
@@ -2746,7 +2808,7 @@
 
     function portCount(value) {
         const n = norm(value);
-        const quantity = n.match(/^(?:evet|yes)\s*\((\d+)\s*(?:adet|pcs)\)$/);
+        const quantity = n.match(/^(?:evet|yes)\s*\((\d+)\s*(?:adet|pcs)(?:\s*\/\s*\d+(?:\.\d+)?)?\)$/);
         if (quantity) return Number(quantity[1]);
         const labelled = n.match(/^(\d{1,2})\s*(?:шт\.?\s*:|x\s*(?:usb|hdmi)\b)/);
         if (labelled) return Number(labelled[1]);
@@ -3045,6 +3107,23 @@
 
         const id = ourId || officialId;
 
+        if (id === 'contrast') {
+            const ratio = v => {
+                const m = v.match(/^(\d{1,3}(?:([ ,\.])\d{3})(?:\2\d{3})*|\d+)\s*[:：]\s*(\d+)$/);
+                return m && m[3] !== '0' ? m[1].replace(/[ ,.]/g,'') + ':' + m[3] : null;
+            };
+            const x = ratio(a), y = ratio(b);
+            return x && y ? (x === y ? 'ok' : 'diff') : norm(a) === norm(b) ? 'ok' : 'unknown';
+        }
+        if (officialId === 'hva_matrix' && /^HVA$/i.test(a) && /^HVA Pro$/i.test(b)) return 'partial';
+        if (id === 'standby_power' && /altında/i.test(b)) return 'unknown';
+        if (id === 'easylink' && /^EVET\s*\(\d+\.\d+\)$/i.test(b)) return featureBoolean(a) === true ? 'ok' : 'unknown';
+        if (id === 'hdmi_arc' && /^EVET/i.test(b) && /earc/i.test(a)) return 'unknown';
+        if (['scan_h','scan_v','pixel_clock'].includes(id)) {
+            const unit = {scan_h:'кгц', scan_v:'гц', pixel_clock:'мгц'}[id];
+            const tidy = v => norm(v).replace(/\s/g,'');
+            return tidy(a)+unit === tidy(b) ? 'ok' : 'unknown';
+        }
         const evidence = evidenceCompare(id, a, b);
         if (evidence) return evidence.status;
 
@@ -3385,6 +3464,8 @@
         if (/^тип (панели|матрицы)$/.test(keyNorm(local.name)) && fields.some(f => f.id === 'hva_matrix')) {
             return fields.filter(f => f.id === 'hva_matrix');
         }
+        const axis = {'ширина, см':'width','высота, см':'height','глубина, см':'depth'}[keyNorm(local.name)];
+        if (axis && fields.some(f=>f.id===axis && f.source?.startsWith('LG · '))) return fields.filter(f=>f.id===axis);
         const definition = identifyField(local.name);
         let matches = [];
 
@@ -3435,6 +3516,14 @@
         const localId = localDefinition?.id || '';
 
         if (!matches.length) {
+            if (keyNorm(local.name) === 'потребляемая мощность, вт') {
+                const f = officialFields.find(x=>x.id==='typical_power' && x.originalName==='Güç Tüketimi (Tip.)');
+                if (f) {
+                    used?.add(f);
+                    return makeRow(local,{status:'unknown',off:f.value,offName:f.canonical,offOriginalName:f.originalName,
+                        notes:['LG указывает типичную мощность. В магазине режим не указан.']});
+                }
+            }
             const derived = findDerivedFeature(local, officialFields);
             if (derived) {
                 used?.add(derived.field);
@@ -3494,13 +3583,15 @@
             ]
         });
 
+        if (['width','height','depth'].includes(field.id) && field.source?.startsWith('LG · '))
+            record.notes.push('Для сверки использованы размеры без подставки');
         if (field.code) record.notes.push('Код Philips: ' + field.code);
 
-        if (
+        if (localId !== 'contrast' && (
             (type === 'list' && featureBoolean(local.value) === null) ||
-            (listParts(local.value).length > 1 && listParts(field.value).length > 1)
+            (listParts(local.value).length > 1 && listParts(field.value).length > 1))
         ) {
-            const splitHdr = v => localId === 'hdr' ? v.replace(/\s*\/\s*/g,'; ') : v;
+            const splitHdr = v => localId === 'safety_certs' ? v.replace(/,\s*/g,'; ') : localId === 'hdr' ? v.replace(/\s*\/\s*/g,'; ') : v;
             const comparison = compareLists(splitHdr(local.value), splitHdr(field.value));
             record.status = comparison.status;
             record.items = comparison.items;
@@ -3520,6 +3611,7 @@
             } else {
                 // Единицы магазина часто находятся в названии, а не в значении.
                 const withUnit = (name, value) => {
+                    if (/^Объем памяти, Гб \(флэш память\)$/i.test(name) && /^\d+$/.test(value)) return value+' ГБ';
                     const unit = clean(name).match(/,\s*(гц|кг|мм|см|вт|гб|дб)$/i)?.[1];
                     return unit && /^[\d.,\sхx×]+$/i.test(value) ? addUnit(value, unit) : value;
                 };
