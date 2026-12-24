@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      3.9.0
+// @version      4.0.0
 // @description  Сверка телевизоров Philips, Samsung, LG и TCL: Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -43,7 +43,11 @@
        01. НАСТРОЙКИ
     ========================================================= */
 
-    const VERSION = '3.9.0';
+    const VERSION = '4.0.0';
+
+    const bxAdmin = location.pathname === '/bitrix/admin/iblock_element_edit.php' &&
+        new URLSearchParams(location.search).get('IBLOCK_ID') === '1110';
+    if (location.pathname.startsWith('/bitrix/') && !bxAdmin) return;
 
     const CONFIG = {
         cachePrefix: 'pt390_',
@@ -441,6 +445,232 @@
 
     const SKIP =
         /^(ean13|глав склад|новинка|sale|ym|seo|маржа|аксессуары|к этой модели|похожие модели|фотографии|видео$|документация|описание|иконки|лейблы|бренд|производитель$|марка$|модель$|_unid|стоимость доставки|склад|я\.маркет|поисковой индекс|артикул|видеообложка|мрц|оценка|полный обзор|популярные|основные преимущества|символьный код|сортировка|активность|линейка|интерьерная серия)/i;
+
+    // Битрикс. Работаем только с элементами формы. Не вызываем submit или сохранение.
+    let bxUndo = [];
+    const bxTitle = () => document.querySelector('input#NAME[name="NAME"]');
+    const bxModel = () => document.querySelector('#tr_PROPERTY_41452 input[type=text]')?.value || '';
+    const bxIdentity = () => JSON.stringify([location.href,bxTitle()?.value,bxModel()]);
+    const bxLabel = s => clean(s).replace(/\s*\[\d+\]$/,'').trim();
+    const bxState = f => f.text ? f.inputs[0].value :
+        f.options.map(o=>o.el[o.prop] ? '1':'0').join('');
+    const bxValue = (f,state) => f.text ? state :
+        f.options.filter((o,i)=>state[i]==='1' && o.el.value).map(o=>o.label).join('; ');
+
+    function bxRead() {
+        const title = clean(bxTitle()?.value);
+        const brand = detectBrand([],title,'');
+        const model = extractModel(brand,[],title,'');
+        const prop = extractModel(brand,[],bxModel(),'');
+        if (model && bxModel() && (!prop || !compareModelIdentity(model,prop,brand)))
+            throw Error('Модель в названии не совпадает с полем «Модель». Проверьте карточку.');
+        const specs = [];
+        let group = '';
+        if (!title) throw Error('Откройте форму редактирования товара и вкладку характеристик');
+        for (const tr of document.querySelectorAll('tr[id^="tr_PROPERTY_"]')) {
+            const id = tr.id.match(/^tr_PROPERTY_(\d+)$/)?.[1];
+            if (!id || tr.cells.length !== 2) continue;
+            const name = clean(tr.cells[0].textContent).replace(/:$/,'').trim();
+            if (id === '41471' || (group && /^(41478|41496|41501|41598|41709|41510|41525|41530|41538)$/.test(id))) {
+                group = name;
+                continue;
+            }
+            if (!group || !name || SKIP.test(name) || /^(41452|41463|41451)$/.test(id)) continue;
+            const inputs = [...tr.cells[1].querySelectorAll('input,select')].filter(e=>
+                e.name.startsWith('PROP['+id+']') && e.type!=='hidden');
+            const type = inputs[0]?.type;
+            if (!['text','select-one','select-multiple','radio','checkbox'].includes(type) ||
+                inputs.some(e=>e.type!==type) || (inputs.length>1 && !['radio','checkbox'].includes(type))) continue;
+            const f = {tr,inputs,id,text:type==='text',multi:['checkbox','select-multiple'].includes(type)};
+            const select = type.startsWith('select');
+            const nodes = select ? [...inputs[0].options] : inputs;
+            if (!f.text) f.options = nodes.map(el=>({
+                el,prop:select?'selected':'checked',
+                label:bxLabel(select ? el.text : [...el.labels].map(l=>l.textContent).join(' ')) ||
+                    (type==='checkbox' && inputs.length===1 ? 'Есть' : '')
+            }));
+            f.before = bxState(f);
+            f.signature = bxSignature(f);
+            specs.push({name,group,value:bxValue(f,f.before),bx:f});
+        }
+        if (!specs.length) throw Error('Свойства Битрикса не найдены. Проверьте вкладку характеристик.');
+        if (bxModel()) specs.push({name:'Модель',group:'Товар',value:bxModel()});
+        return {title,href:location.href,specs,identity:bxIdentity()};
+    }
+    function bxSignature(f) {
+        return JSON.stringify([f.tr.id,f.tr.cells[0].textContent,f.inputs.map(e=>[e.name,e.type]),
+            f.options?.map(o=>[o.el.value,o.el.textContent])]);
+    }
+    function bxWritable(f) {
+        return f.tr.isConnected && f.inputs.every(e=>f.tr.contains(e) && !e.matches(':disabled') && !e.readOnly) &&
+            (!f.options || f.options.every(o=>f.tr.contains(o.el) && !o.el.matches(':disabled'))) &&
+            bxSignature(f)===f.signature;
+    }
+    function bxText(row) {
+        const s = clean(row.off), n = keyNorm(row.name);
+        const num = v => String(Number(v.toFixed(5)));
+        if (/^разрешение экрана$/.test(n)) return parseResolution(s)?.join(' x ');
+        if (/^контрастность$/.test(n) && /^\d{1,3}(?:[ ,]\d{3})+:1$|^\d+:1$/.test(s)) return s.replace(/[ ,]/g,'');
+        if (/^габариты.*,\s*см$/.test(n) && /^[\d.,\sхx×]+(?:mm|мм|см|cm)$/i.test(s))
+            return dimensions(s)?.map(x=>num(x/10)).join(' x ');
+        if (/^(ширина|высота|глубина), см$/.test(n) && /^\d+([.,]\d+)?\s*(mm|мм|см|cm)$/i.test(s))
+            return num(numericValue(s,'length')/10);
+        if (/^вес.*,\s*кг$/.test(n) && /^\d+([.,]\d+)?\s*(kg|кг)$/i.test(s)) return s.replace(/[^\d.,]/g,'').replace(',','.');
+        if (/,\s*гц$/.test(n) && /^\d+\s*(hz|гц)$/i.test(s)) return s.match(/\d+/)[0];
+        if (/,\s*вт$/.test(n) && /^\d+([.,]\d+)?\s*(w|вт)$/i.test(s)) return s.replace(/[^\d.,]/g,'').replace(',','.');
+        if (/^количество.*(hdmi|usb)|,\s*шт\.?$/.test(n)) return portCount(s)?.toString();
+    }
+    function bxProposal(row,official) {
+        const f = row.local?.bx;
+        if (!f || !row.off || row.secondaryUrl || ['ok','ambiguous'].includes(row.status) || row.duplicateLocals?.length || !bxWritable(f)) return;
+        const matches = findMatchingFields(row.local,official.fields);
+        if (matches.length!==1 || matches[0].value!==row.off) return;
+        if (f.text) {
+            const s = bxText(row);
+            return s && s!==f.before && (f.inputs[0].maxLength<0 || s.length<=f.inputs[0].maxLength) ? s : undefined;
+        }
+        const tokens = f.multi ? listParts(row.off.replace(/,\s+(?!\d)/g,'; ')) : [row.off];
+        if (!tokens.length) return;
+        const state = f.multi ? f.options.map((o,i)=>o.el.value?f.before[i]:'0') : f.options.map(()=>'0');
+        const key = v => keyNorm(v).replace(/^hdr10\+ compatible$/,'hdr10+').replace(/[х×]/g,'x').replace(/\s+/g,'').replace(/(мм|mm)$/,'');
+        for (const token of tokens) {
+            const hits = f.options.filter(o=>{
+                if (!o.el.value || !o.label) return false;
+                if (key(o.label)===key(token)) return true;
+                const b = featureBoolean(token);
+                if (b!==null && b===featureBoolean(o.label)) return true;
+                if (/^Диагональ экрана$/i.test(row.name) && /^\d{2,3}\s*(?:"|inch|дюйм)/i.test(token))
+                    return parseInt(o.label,10)===parseInt(token,10);
+                return false;
+            });
+            if (f.multi && !hits.length && f.options.length>1) continue;
+            if (hits.length!==1) return;
+            state[f.options.indexOf(hits[0])]='1';
+        }
+        const after = state.join('');
+        return after!==f.before && bxValue(f,after)!==row.ours && bxValue(f,after) ? after : undefined;
+    }
+    function bxBuild(product) {
+        const rows = buildRows(product.specs,product.official.fields);
+        applySecondaryEvidence(rows,product.official);
+        product.rows = rows.filter(r=>!r.local || r.ours || r.off);
+        for (const r of product.rows) {
+            if (!r.local?.bx) continue;
+            if (!r.ours && r.off && r.status!=='ambiguous') r.status='unknown';
+            r.bxNext = bxProposal(r,product.official);
+        }
+    }
+    function bxClear() {
+        document.querySelectorAll('[data-pt-bx-mark]').forEach(e=>e.remove());
+    }
+    function bxPaint(rows) {
+        bxClear();
+        for (const row of rows) {
+            const f = row.local?.bx;
+            if (!f || (!row.off && !row.ours)) continue;
+            const b = document.createElement('button');
+            b.type='button';
+            b.dataset.ptBxMark=f.id;
+            const state = STATUS[row.status];
+            b.style.cssText='display:block;margin:6px 0;padding:5px 9px;border:1px solid #cad6df;border-left:4px solid '+state.color+
+                ';border-radius:5px;background:#f4f9fc;color:#163548;font:12px/1.45 Arial;text-align:left;cursor:pointer;max-width:480px;overflow-wrap:anywhere';
+            b.textContent=state.icon+' '+state.title+(row.off?' · Оф. сайт — '+row.off:'');
+            b.onclick=event=>{event.stopPropagation();bxPreview([row],true)};
+            f.tr.cells[1].appendChild(b);
+        }
+    }
+    function bxWrite(f,state) {
+        const prev=bxState(f);
+        if (f.text) f.inputs[0].value=state;
+        else f.options.forEach((o,i)=>{o.el[o.prop]=state[i]==='1'});
+        for (const el of f.inputs) {
+            if (el.type==='radio' && !el.checked) continue;
+            if (el.type==='checkbox' && prev[f.inputs.indexOf(el)]===state[f.inputs.indexOf(el)]) continue;
+            el.dispatchEvent(new Event('input',{bubbles:true}));
+            el.dispatchEvent(new Event('change',{bubbles:true}));
+        }
+    }
+    function bxApply(changes,undo=false) {
+        const product = lastResult?.products[0];
+        if (activeJob || !product || (undo && product.identity!==bxUndo.identity) || product.identity!==bxIdentity() || !changes.length ||
+            changes.some(({f,before})=>!bxWritable(f) || bxState(f)!==before)) {
+            closeDetails();
+            toast('Форма изменилась. Перепроверьте карточку.');
+            return;
+        }
+        const done=[];
+        for (const c of changes) {
+            if (!bxWritable(c.f) || bxState(c.f)!==c.before || bxIdentity()!==product.identity) break;
+            bxWrite(c.f,c.after);
+            done.push({f:c.f,before:c.after,after:c.before});
+        }
+        bxUndo=undo ? [] : done;
+        bxUndo.identity=product.identity;
+        closeDetails();
+        const pos=$('content').scrollTop;
+        Object.assign(product,bxRead());
+        bxBuild(product);
+        bxPaint(product.rows);
+        render();
+        updateFinalStatus();
+        $('content').scrollTop=pos;
+        toast((undo?'Отменено':'Внесено')+' '+done.length+' из '+changes.length+'. Карточка не сохранена.');
+    }
+    function bxPreview(rows,single=false) {
+        if (activeJob || !rows.length) return;
+        const row=rows[0], f=row.local.bx;
+        const changes=rows.map(r=>({f:r.local.bx,before:r.local.bx.before,after:r.bxNext}));
+        const edit=single && bxWritable(f);
+        const hint=edit && f.multi?'Для нескольких вариантов удерживайте Ctrl или ⌘. ':'';
+        const stale = lastResult?.products[0]?.identity!==bxIdentity() || changes.some(c=>bxState(c.f)!==c.before);
+        if (stale) return toast('В форме есть новые данные. Нажмите «Перепроверить».');
+        const control= !edit ? '' : f.text ?
+            '<input id="bxEditor" type="text" value="'+esc(row.bxNext??f.before)+'">' :
+            '<select id="bxEditor" '+(f.multi?'multiple size="8"':'')+'>'+f.options.map((o,i)=>
+                '<option value="'+i+'" '+((row.bxNext??f.before)[i]==='1'?'selected ':'')+
+                (!o.el.value?'disabled':'')+'>'+esc(o.label||'Не выбрано')+'</option>').join('')+'</select>';
+        $('modalBody').innerHTML='<div class="card-title">'+(single?'Правка характеристики':'Проверка изменений · '+rows.length)+'</div>'+
+            '<div class="warning">Проверьте модель, регион и единицы измерения. Изменения попадут только в форму Битрикса.</div>'+
+            rows.map((r,i)=>'<div class="value-box"><b>'+esc(r.name)+'</b><br>Сейчас — '+esc(r.ours||'пусто')+
+                '<br>Официальный сайт — '+esc(r.off||'нет данных')+(edit?'':'<br>Внести — '+esc(bxValue(changes[i].f,changes[i].after??changes[i].before)))+'</div>').join('')+
+            (edit?'<label>'+hint+(row.bxNext==null?'Укажите значение вручную':'Значение для Битрикса')+control+'</label>':'')+
+            '<div id="bxError" style="color:#ffb547;margin:10px 0"></div><button id="bxCancel" class="btn">Закрыть</button> '+
+            (edit||!single?'<button id="bxCommit" class="btn primary">Внести в форму</button>':'');
+        $('modal').classList.add('open');
+        $('modalBody').scrollTop=0;
+        $('bxCancel').onclick=closeDetails;
+        if ($('bxCommit')) $('bxCommit').onclick=()=>{
+            if (edit) {
+                const editor=$('bxEditor');
+                const ids=[...editor.selectedOptions||[]].filter(o=>!o.disabled).map(o=>Number(o.value));
+                const value=f.text ? editor.value.trim() : f.options.map((_,i)=>ids.includes(i)?'1':'0').join('');
+                if (!bxValue(f,value) || value===f.before || (f.text && f.inputs[0].maxLength>=0 && value.length>f.inputs[0].maxLength)) {
+                    $('bxError').textContent='Укажите новое непустое значение допустимой длины.';
+                    return;
+                }
+                changes[0].after=value;
+            }
+            bxApply(changes);
+        };
+    }
+    function bxBind() {
+        const boxes=[...shadow.querySelectorAll('[data-bx-pick]')];
+        const picked=()=>boxes.filter(b=>b.checked).map(b=>DETAILS_ROWS[+b.dataset.bxPick]);
+        shadow.querySelectorAll('[data-bx-edit]').forEach(b=>b.onclick=()=>bxPreview([DETAILS_ROWS[+b.dataset.bxEdit]],true));
+        if (!$('bxAll')) return;
+        const update=()=>{
+            const n=picked().length;
+            $('bxAll').checked=n>0 && n===boxes.length;
+            $('bxAll').indeterminate=n>0 && n<boxes.length;
+            $('bxBatch').disabled=!n;
+            $('bxBatch').textContent='Проверить выбранные ('+n+')';
+        };
+        $('bxAll').onchange=()=>{boxes.forEach(b=>b.checked=$('bxAll').checked);update()};
+        boxes.forEach(b=>b.onchange=update);
+        $('bxBatch').onclick=()=>bxPreview(picked());
+        $('bxUndo').onclick=()=>bxApply(bxUndo,true);
+        update();
+    }
 
     function parseOurs(doc) {
         const specs = [];
@@ -3978,6 +4208,7 @@
     }
 
     function restoreOriginals() {
+        if (bxAdmin) bxClear();
         for (const [el, original] of ORIGINAL) {
             if (!el.isConnected) continue;
             el.replaceChildren(...original.nodes);
@@ -4076,6 +4307,7 @@
     }
 
     function highlightRows(rows) {
+        if (bxAdmin) return bxPaint(rows);
         for (const row of rows) {
             if (!row.local) continue;
             const locals = [row.local, ...(row.duplicateLocals || [])];
@@ -4891,6 +5123,12 @@
                 #content { padding:9px; }
                 table { min-width:620px; }
             }
+            .bxBar {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0;padding:12px;background:#103541;border-radius:10px;color:#dcf7ff}
+            .bxBar label, .bxPick {cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+            .bxBar input,.bxPick input {width:17px;height:17px;accent-color:#18dac6;cursor:pointer}
+            #bxEditor {display:block;width:100%;margin:8px 0;background:#061720;color:white;padding:10px;border:1px solid #4898aa;border-radius:6px}
+            .bxPick {margin-top:7px;color:#6ce4d1;font-size:12px;overflow-wrap:anywhere}
+            [data-bx-edit] {margin-top:6px}
         </style>
 
         <button id="toggle">
@@ -5113,12 +5351,19 @@
     }
 
     function filteredRows(rows) {
+        if (bxAdmin && currentFilter==='transfer') return rows.filter(r=>r.bxNext!=null);
         if (currentFilter === 'all') return rows;
         if (currentFilter === 'issues') return rows.filter(r => r.status !== 'ok');
         return rows.filter(r => r.status === currentFilter);
     }
 
     const DETAILS_ROWS = [];
+
+    function bxBar() {
+        return '<div class="bxBar"><b>Битрикс</b><button class="btn small" data-filter="transfer">К переносу</button><label><input id="bxAll" type="checkbox">Все доступные по фильтру</label>'+
+            '<button class="btn primary" id="bxBatch">Проверить выбранные</button><button class="btn" id="bxUndo" '+(bxUndo.length?'':'disabled')+'>Отменить перенос</button>'+
+            '<span>Сохранение вручную в Битриксе</span></div>';
+    }
 
     function renderTable(rows) {
         const list = filteredRows(rows);
@@ -5134,11 +5379,13 @@
             const groups = unique([row.group, ...(row.duplicateGroups || [])].filter(Boolean));
             const metaLine = [groups.join(' · '), row.code].filter(Boolean).join(' · ');
 
+            const pick = bxAdmin && row.bxNext!=null ? '<br><label class="bxPick"><input type="checkbox" data-bx-pick="'+index+'">Внести '+esc(bxValue(row.local.bx,row.bxNext))+'</label>' : '';
+            const edit = bxAdmin && row.local?.bx ? '<br><button class="btn small" data-bx-edit="'+index+'">'+(pick?'Внести…':'Править…')+'</button>' : '';
             return `<tr>` +
                 `<td class="field">${esc(row.name)}${metaLine ? `<div class="original">${esc(metaLine)}</div>` : ''}</td>` +
-                `<td>${row.items?.length ? renderCompactItems(row) : esc(row.ours || '—')}</td>` +
+                `<td>${row.items?.length ? renderCompactItems(row) : esc(row.ours || '—')}${pick}</td>` +
                 `<td>${renderOfficialValue(row)}${row.offOriginalName && keyNorm(row.offOriginalName) !== keyNorm(row.name) ? `<div class="original">${esc(row.offOriginalName)}</div>` : ''}</td>` +
-                `<td><button class="status" style="color:${state.color}" data-details="${index}">${state.icon} ${esc(state.title)}</button></td>` +
+                `<td><button class="status" style="color:${state.color}" data-details="${index}">${state.icon} ${esc(state.title)}</button>${edit}</td>` +
                 `</tr>`;
         }).join('');
 
@@ -5197,7 +5444,7 @@
 
         let sourceInfo = '';
         if (official.ok) {
-            const sources = unique(official.fields.map(f => f.source));
+            const sources = unique(official.fields.map(f => f.source?.startsWith('TCL · ') ? 'TCL' : f.source));
             sourceInfo = `
                 <div class="muted">
                     Официальных полей: <b>${official.fields.length}</b>
@@ -5242,7 +5489,7 @@
                 </div>
             </div>
             ${official.ok
-                ? `${renderStats(product.rows)}${renderTable(product.rows)}${renderOfficialFields(official.fields)}`
+                ? `${renderStats(product.rows)}${bxAdmin?bxBar():''}${renderTable(product.rows)}${renderOfficialFields(official.fields)}`
                 : `<div class="warning">${esc(official.why || 'Не удалось получить характеристики')}
                     ${official.reference && isOfficialUrl(official.reference, product.brand)
                         ? `<br><a href="${esc(official.reference)}" target="_blank" rel="noopener noreferrer">Открыть источник производителя ↗</a>` : ''}</div>`}
@@ -5265,6 +5512,7 @@
             </details>
         `);
 
+        if (bxAdmin) bxBind();
         shadow.querySelectorAll('[data-filter]').forEach(button => {
             button.onclick = () => {
                 const scrollTop = $('content').scrollTop;
@@ -5401,7 +5649,7 @@
                     await sleep(600);
                 }
             } else {
-                products = [parseOurs(document)];
+                products = [bxAdmin ? bxRead() : parseOurs(document)];
             }
 
             if (!products.length) {
@@ -5459,8 +5707,11 @@
                     );
 
                     if (product.official.ok) {
-                        product.rows = buildRows(product.specs, product.official.fields);
-                        applySecondaryEvidence(product.rows, product.official);
+                        if (bxAdmin) bxBuild(product);
+                        else {
+                            product.rows = buildRows(product.specs, product.official.fields);
+                            applySecondaryEvidence(product.rows, product.official);
+                        }
 
                         const unmatched = product.rows.filter(r => r.local && !r.off).map(r => r.name);
                         log('[UNMATCHED] ' + unmatched.join(' | '));
@@ -5575,7 +5826,7 @@
                 </div>
                 <div class="success">Готов к проверке характеристик.</div>
                 <div class="muted">
-                    Откройте карточку телевизора и нажмите «Запустить».
+                    ${bxAdmin?'Редактор Битрикса. Нажмите «Запустить», чтобы сравнить текущие значения формы.':'Откройте карточку телевизора и нажмите «Запустить».'}
                     Скрипт проверит соответствие ваших характеристик официальным данным,
                     включая логические подтверждения (например, «HDMI: Есть» при наличии портов)
                     и уточнение по второму официальному сайту Philips.
@@ -5585,7 +5836,7 @@
                 <div class="card-title">Обозначения</div>
                 ${Object.values(STATUS).map(state =>
                     `<div style="color:${state.color};margin:6px 0;font-weight:600">${state.icon} ${esc(state.title)}</div>`
-                ).join('')}ф
+                ).join('')}
             </div>
         `);
 
