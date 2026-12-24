@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Miele-store: проверка английских слов
 // @namespace    miele-store-content-check
-// @version      1.0.0
+// @version      1.0.1
 // @description  Проверка латиницы на странице, в карточках и названиях тегов. Подборки по категориям, словарь и отчёты.
 // @match        *://miele-store.ru/*
 // @match        *://www.miele-store.ru/*
@@ -569,7 +569,8 @@ textarea{min-height:105px}
 .fwc-small,.refresh,.fwc-undo button{flex:none;padding:7px 10px;font-size:12px;margin:0;width:auto}
 .fwc-undo,.fwc-ok,.fwc-warn,#fwc-progress,.note{background:#e8f6f1;color:#14604a;border-radius:11px;padding:10px 12px;margin:9px 0;font-size:13px}
 .fwc-warn{background:#fff3dd;color:#7e4c04}.note,#fwc-progress{background:#f0f3f8;color:#354052}
-.fwc-undo span{flex:1}.fwc-undo i{display:none}
+.fwc-undo{flex:none;margin:10px 14px 0;gap:6px;padding:8px 10px}
+.fwc-undo span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fwc-ex-h{font-weight:650}.fwc-ex-list{max-height:210px;overflow:auto}
 .fwc-section-header{display:flex;gap:7px;align-items:center;font-weight:600;margin-top:8px;background:#f3f4f7;padding:11px;border-radius:9px;cursor:pointer}
 .fwc-arrow{font-size:10px;color:var(--red)}.collapsed .fwc-arrow{transform:rotate(-90deg)}
@@ -1452,15 +1453,22 @@ mark{background:#ffdfa4;color:#442808;border-radius:3px}
       '<details><summary>Как убрать лишние замечания</summary><p>«Исключить» разрешает слово во всех будущих проверках на этом компьютере. Сразу после клика доступна отмена. Позже слово можно вернуть во вкладке «Словарь».</p></details>'+
       '<details><summary>Где найти отчёт</summary><p>Результат остаётся в «Каталоге» до следующего запуска или удаления. HTML показывает тексты с подсветкой, CSV содержит по одной строке на товар с замечаниями.</p></details>';
   }
+  function undoBanner(){
+    if(!lastExcluded) return '';
+    const words=lastExcluded.words;
+    const label=words.slice(0,3).join(', ')+(words.length>3?' и ещё '+(words.length-3):'');
+    return '<div class="fwc-undo"><span role="status" title="'+esc(label)+'">Исключено: <b>'+esc(label)+'</b></span>'+
+      '<button data-act="undo">↩ Вернуть</button><button data-act="undo-close" aria-label="Закрыть" title="Закрыть">✕</button></div>';
+  }
   function frame(body,reset){
     const y=reset?0:panel.querySelector('main')?.scrollTop||0;
     const search=panel.querySelector('[data-search]');
     const restore=search && shadow.activeElement===search;
     panel.innerHTML=collapsed?'<button class="launcher" data-act="collapse">'+logo+(bulk.running?'Проверка идёт…':'Проверка текста')+'</button>':
-      '<section class="shell" aria-label="Проверка текста"><div class="top">'+logo+'<div><strong>Проверка текста</strong><small>Miele Store · 1.0.0</small></div><div class="spacer"></div>'+
+      '<section class="shell" aria-label="Проверка текста"><div class="top">'+logo+'<div><strong>Проверка текста</strong><small>Miele Store · 1.0.1</small></div><div class="spacer"></div>'+
       '<button class="icon" data-tab="help" aria-label="Как пользоваться" title="Как пользоваться">?</button><button class="icon" data-act="collapse" aria-label="Свернуть" title="Свернуть">−</button></div>'+
       '<nav>'+Object.entries(tabs).map(([id,name])=>'<button data-tab="'+id+'" class="'+(id===tab?'active':'')+'">'+name+(id==='catalog'&&bulk.running?' •':'')+'</button>').join('')+'</nav>'+
-      '<main>'+body+'</main><div class="foot flex"><span>'+(bulk.running?'Проверка каталога идёт…':'Тексты на сайте не меняются')+'</span><span class="spacer"></span><button data-tab="'+(bulk.running?'catalog':'help')+'">'+(bulk.running?'К проверке':'Как пользоваться')+'</button></div></section>';
+      undoBanner()+'<main>'+body+'</main><div class="foot flex"><span>'+(bulk.running?'Проверка каталога идёт…':'Тексты на сайте не меняются')+'</span><span class="spacer"></span><button data-tab="'+(bulk.running?'catalog':'help')+'">'+(bulk.running?'К проверке':'Как пользоваться')+'</button></div></section>';
     if(!collapsed) {
       panel.querySelector('main').scrollTop=y;
       if(restore) panel.querySelector('[data-search]')?.focus({preventScroll:true});
@@ -1479,15 +1487,6 @@ mark{background:#ffdfa4;color:#442808;border-radius:3px}
   function render(reset=false) {
     let body='';
     if(collapsed) return frame('',true);
-    if (lastExcluded) {
-      const w = lastExcluded.words;
-      const left = Math.max(0, UNDO_MS - (Date.now() - lastExcluded.t));
-
-      body += `<div class="fwc-undo"><span>Исключено: <b>${esc(w.slice(0, 3).join(', '))}</b>${w.length > 3 ? ' и ещё ' + (w.length - 3) : ''}</span>` +
-        `<button data-act="undo">↩ Вернуть</button><button data-act="undo-close" title="Закрыть">✕</button>` +
-        `<i style="animation-duration:${UNDO_MS}ms;animation-delay:-${UNDO_MS - left}ms"></i></div>`;
-    }
-
     if(tab==='page'){
       body+='<h2>Проверить страницу</h2><p>Выберите, где искать слова на латинице. Найденные слова будут выделены жёлтым прямо на сайте.</p>';
     if (pageType && pageType.id === 'product' && bulk.report) {
