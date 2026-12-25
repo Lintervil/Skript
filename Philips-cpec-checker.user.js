@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      4.2.1
+// @version      4.2.2
 // @description  Сверка телевизоров Philips, Samsung, LG и TCL: Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -43,7 +43,7 @@
        01. НАСТРОЙКИ
     ========================================================= */
 
-    const VERSION = '4.2.1';
+    const VERSION = '4.2.2';
 
     const bxAdmin = location.pathname === '/bitrix/admin/iblock_element_edit.php' &&
         new URLSearchParams(location.search).get('IBLOCK_ID') === '1110';
@@ -5423,8 +5423,6 @@
             </div>
         `;
 
-        const target=row.local?.compareCell||row.local?.bx?.tr||row.local?.valueEl||row.local?.nameEl;
-        if(target?.isConnected) $('panel').ptnDetail?.(target);
         $('modal').classList.add('open');
 
         $('modalBody').scrollTop=0;
@@ -6056,16 +6054,15 @@
 #panel[data-ptn] .ptn-line,#panel[data-ptn] .ptn-links{display:flex;gap:6px;align-items:center;min-width:0;overflow-x:auto;scrollbar-width:thin}
 #panel[data-ptn] .ptn-line{flex-wrap:wrap}
 #panel[data-ptn] .ptn-line strong{margin-right:auto;letter-spacing:.07em;font:700 11px system-ui;color:inherit}
-#panel[data-ptn] button.ptn-btn,#panel[data-ptn] button.ptn-link,#panel[data-ptn] button.ptn-fold,.ptn-restore,.ptn-pop-jump{box-sizing:border-box;cursor:pointer;appearance:none;font:600 12px/1.35 system-ui!important;text-transform:none!important;white-space:nowrap;letter-spacing:normal;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:7px 10px!important;border-radius:8px!important;color:var(--t)!important;background:transparent!important;border:1px solid #8896a664!important;height:auto!important;min-width:0}
+#panel[data-ptn] button.ptn-btn,#panel[data-ptn] button.ptn-link,#panel[data-ptn] button.ptn-fold,.ptn-restore{box-sizing:border-box;cursor:pointer;appearance:none;font:600 12px/1.35 system-ui!important;text-transform:none!important;white-space:nowrap;letter-spacing:normal;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:7px 10px!important;border-radius:8px!important;color:var(--t)!important;background:transparent!important;border:1px solid #8896a664!important;height:auto!important;min-width:0}
 #panel[data-ptn] .ptn-links .ptn-btn{max-width:min(290px,70vw);overflow:hidden;text-overflow:ellipsis;display:block}
-#panel[data-ptn] .ptn-btn:hover,#panel[data-ptn] .ptn-btn[aria-current=true],#panel[data-ptn] button.ptn-link:hover,.ptn-restore,.ptn-pop-jump{background:#0065b3!important;color:white!important;border-color:transparent!important}
+#panel[data-ptn] .ptn-btn:hover,#panel[data-ptn] .ptn-btn[aria-current=true],#panel[data-ptn] button.ptn-link:hover,.ptn-restore{background:#0065b3!important;color:white!important;border-color:transparent!important}
 #panel[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:#d6e5f1!important}
 #panel[data-ptn] button.ptn-fold{display:flex;width:100%;margin:12px 0 6px;justify-content:space-between;text-align:left;white-space:normal;background:var(--p)!important;border-left:4px solid #0065b3!important;padding:12px!important;font-size:14px!important}
 #panel[data-ptn] .ptn-fold:after{content:'−';margin-left:8px;font-size:18px}
 #panel[data-ptn] .ptn-fold[aria-expanded=false]:after{content:'+'}
 #panel[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
 .ptn-restore{position:fixed;right:14px;bottom:16px;z-index:2147483647;pointer-events:auto;box-shadow:0 6px 24px #0004;padding:12px 18px!important}
-.ptn-pop-jump{margin:8px 0}
 #panel[data-ptn] table{overflow-wrap:anywhere}
 #panel[data-ptn] .gcv-list{max-height:none!important}
 #panel[data-ptn] .ptn-gcell{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px;border-bottom:1px solid #cad4df}
@@ -6119,7 +6116,6 @@
        node.animate?.([{outline:'3px solid '+accent,backgroundColor:accent+'33'},{outline:'3px solid '+accent,offset:.75},{outline:'3px solid transparent'}],2800);
      });
    }
-   if(tv)panel.ptnDetail=node=>scope.querySelector('#modalBody').prepend(btn('↗ К характеристике',()=>jump(node),'ptn-pop-jump'));
    function collect(){
      if(tv&&panel.ptnFields?.some(x=>x.length))return panel.ptnFields;
      if(ms&&panel.ptnProducts?.length)return panel.ptnProducts.map(p=>[...p.cellMap].map(([name,node])=>({name,node})));
@@ -6151,16 +6147,6 @@
        if(b.parentNode.querySelector('small'))attach(b.parentNode,targets.get(key(b.textContent)),b.textContent);
      });
    }
-   scope.addEventListener('click',e=>{
-     const row=e.target.closest('tr,.characteristics__row,.js-compare-row,.sg-more > div,.js-comparison-table-block-cell,.js-comparison-cell');
-     if(!row)return;
-     const link=row.querySelector('.ptn-link'),target=panel.contains(row)?null:e.target.closest(cells)||row;
-     if(!link&&!target)return;
-     setTimeout(()=>{
-       const pop=scope.querySelector(tv?'#modal.open #modalBody':g?'.gcv-popover':'.'+id+'-pop');
-       if(pop&&!pop.querySelector('.ptn-pop-jump'))pop.prepend(btn('↗ К характеристике',()=>link?link.click():jump(target),'ptn-pop-jump'));
-     },0);
-   },true);
    function focusModel(i){
      active=i;
      groups.forEach((group,j)=>group.tab?.setAttribute('aria-current',String(i===j)));
@@ -6246,4 +6232,4 @@
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "Philips-TV", "id": "tv", "accent": "#0065b3", "ink": "#003658", "light": false, "legacy": false, "version": "4.2.1", "file": "Philips-cpec-checker.user.js"});
+})({"brand": "Philips-TV", "id": "tv", "accent": "#0065b3", "ink": "#003658", "light": false, "legacy": false, "version": "4.2.2", "file": "Philips-cpec-checker.user.js"});
