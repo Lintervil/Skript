@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smeg: сверка характеристик (sm-rus ↔ smeg.com/ru + smeg-store)
 // @namespace    sm.rus.spec-checker
-// @version      1.4.3
+// @version      1.4.4
 // @description  Сверяет характеристики sm-rus.ru с официальными smeg.com/ru и smeg-store.ru. Подсветка расхождений на странице, попап с вердиктом, чипы «где найдено», CSV-отчёт, поддержка /compare/ и комплектов. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://sm-rus.ru/*
@@ -20,7 +20,7 @@
 (function () {
 'use strict';
 
-const VER = '1.4.3';
+const VER = '1.4.4';
 const FETCH_MS = 22000, OVERALL_MS = 60000, CACHE_TTL = 24 * 3600 * 1000;
 
 const SOURCES = [
@@ -1075,19 +1075,57 @@ function matchOne(name,value,rec,used) {
     if(key==='регулировка смягчения воды'){
       const k=find('смягчитель воды');if(k&&/электрон/.test(local)&&/электрон/i.test(val(k)))return row([k],val(k),result('ok'));
     }
-    if(key==='автоматическое открывание дверцы в конце цикла'){
-      const k=find('система сушки'),option=keys.find(k=>/ассистент сушки|dryassist/i.test(k)),opening=find('система открывания дверцы');
-      const evidence=[k,option,opening].filter(Boolean);
-      if(evidence.length){const yes=(k&&/автоматическ.*открыван/i.test(val(k)))||(option&&isYes(val(option)));
-        return row(evidence,evidence.map(k=>k+' — '+val(k)).join('; '),yes?result('ok'):result('partial','Открывание в конце цикла не уточнено'));}
+    if(/^автоматическое открывание дверц[ыи](?:\s|$)/.test(key)||/^(?:функция\s+|опция\s+)?(?:ассистент сушки|dry\s*[- ]?assist)(?:\s|\(|$)/.test(key)){
+      const drying=find('система сушки','тип сушки'),opening=find('система открывания дверцы','система автоматического открывания дверцы','автоматическое открывание дверцы в конце цикла');
+      const options=keys.filter(k=>/ассистент\s+сушки|dry\s*[- ]?assist/i.test(k)&&!/система сушки/i.test(k));
+      const evidence=[...new Set([drying,opening,...options].filter(Boolean))];
+      if(!evidence.length)return null;
+      const isDryAssist=x=>/ассистент\s+сушки|dry\s*[- ]?assist/i.test(x);
+      const autoOpening=x=>/автоматическ[а-я]*\s+(?:при)?откры(?:ва|т)[а-я]*\s+дверц/i.test(x)||/дверц[а-я]*\s+автоматическ[а-я]*\s+(?:при)?открыва/i.test(x);
+      const negated=x=>isNo(x)||/\bno\s+dry\s*assist|без\s+(?:системы\s+)?(?:автоматическ[а-я]*\s+(?:при)?откры(?:ва|т)|ассистент|dry\s*[- ]?assist)|автоматическ[а-я]*\s+(?:при)?откры(?:ва|т)[а-я]*\s+дверц[а-я]*\s*(?:нет|отсутств)/i.test(x);
+      const explicitlyBranded=isDryAssist(name+' '+value);
+      const explicitNo=isNo(value);
+      const positive=evidence.filter(k=>!negated(val(k))&&(
+        (k===drying||k===opening)&&(autoOpening(val(k))||isDryAssist(val(k)))||
+        (k===opening&&/автоматическ.*открыва/i.test(baseKey(k))&&isYes(val(k)))||
+        options.includes(k)&&(isYes(val(k))||isDryAssist(val(k)))
+      ));
+      const negative=evidence.filter(k=>negated(val(k))&&(k===drying||options.includes(k)||k===opening&&/автоматическ/i.test(baseKey(k))));
+      if(positive.length&&negative.length)return row([...positive,...negative],evidence.map(k=>baseKey(k)+' — '+val(k)).join('; '),{...result('partial','Официальные поля противоречат друг другу'),unconfirmed:true});
+      if(negative.length)return row(negative,negative.map(k=>val(k)).join('; '),equal(explicitNo,'Автоматическое открывание явно отсутствует'));
+      if(positive.length){
+        const branded=positive.some(k=>isDryAssist(k+' '+val(k)));
+        const desc=positive.map(k=>val(k)).join('; ');
+        if(explicitNo)return row(positive,desc,result('diff','Автоматическое открывание подтверждено'));
+        if(explicitlyBranded&&!branded)return row(positive,desc,{...result('partial','Открывание подтверждено; название DryAssist отдельно не указано'),unconfirmed:true});
+        return row(positive,desc,result('ok','Автоматическое открывание в конце цикла'+(branded?' (DryAssist)':'')+' подтверждено'));
+      }
+      return row(evidence,evidence.map(k=>baseKey(k)+' — '+val(k)).join('; '),{...result('partial','Автоматическое открывание в конце цикла не подтверждено'),unconfirmed:true});
     }
     if(/аква тест|aquatest|aqua test/.test(key)){
       const k=find('сенсор чистоты воды','датчик контроля качества воды','датчик чистоты воды');
       if(k&&(isYes(value)||isNo(value)))return present([k]);
     }
-    if(/защит.*протечек|aquastop|aqua stop/.test(key)){
-      const k=find('система защиты от протечек','защита от протечек','aquastop');
-      if(k){if(/полн/.test(local)&&/полн/i.test(val(k)))return row([k],val(k),result('ok'));if(isYes(value)||isNo(value))return present([k]);}
+    if(/защит.*протечек|a[c]?qua\s*stop/.test(key)){
+      const k=find('система защиты от протечек','защита от протечек','система aquastop','aqua stop','aquastop','acquastop');
+      if(!k)return null;
+      // SMEG определяет одинарный Acquastop как поплавковый датчик в поддоне.
+      // Total Acquastop дополнительно имеет устройство перекрытия заливного шланга.
+      const level=x=>{
+        const n=normName(x);
+        if(isNo(x)||/без защиты|отсутствует/.test(n))return 'none';
+        if(/частичн|одинарн|single|partial|прост(?:ой|ая)\s+a[c]?qua\s*stop/.test(n))return 'partial';
+        if(/полн[а-я]*|total|full/.test(n))return 'full';
+        return '';
+      };
+      const ours=level(value),theirs=level(val(k));
+      if(ours&&theirs)return row([k],val(k),equal(ours===theirs,ours===theirs&&ours==='partial'?'Одинарная защита = частичная (поплавковый датчик)':'Сопоставление уровня защиты'));
+      if(isNo(value)&&isYes(val(k)))return row([k],val(k),result('diff','Наличие защиты подтверждено'));
+      if(isYes(value)&&theirs==='none')return row([k],val(k),result('diff','Защита отсутствует'));
+      if(isYes(value)&&theirs&&theirs!=='none'&&!/^полная защита/.test(key))return row([k],val(k),result('ok','Наличие защиты подтверждено'));
+      if(isYes(value)&&theirs==='full')return row([k],val(k),result('ok','Полная защита подтверждена'));
+      if(isYes(value)&&isYes(val(k))&&!/^полная защита/.test(key))return row([k],val(k),result('ok'));
+      return row([k],val(k),{...result('partial','Уровень защиты от протечек не подтверждён'),unconfirmed:true});
     }
     if(key==='материал внутренней камеры'){
       const k=find('материал чаши','материал внутренней камеры');if(k)return row([k],val(k),compareField(name,value,val(k)));
@@ -1095,10 +1133,38 @@ function matchOne(name,value,rec,used) {
     if(key==='цвет панели управления'){
       const k=find('цвет фронтальной панели','цвет панели управления');if(k)return row([k],val(k),compareField(name,value,val(k)));
     }
-    if(key==='элементы управления'&&/кнопк/.test(local)){
-      const k=find('тип управления','управление'),b=find('цвет кнопок');
-      if(k&&/кнопк/i.test(val(k)))return row([k],val(k),result('ok'));
-      if(b)return row([b],val(b),result('partial','Кнопки присутствуют, тип органов управления отдельно не уточнён'));
+    if(key==='система мойки'){
+      const k=find('система мойки','система мытья');
+      if(k){
+        const kind=x=>{
+          const n=normName(x);
+          if(/планетарн|planetarium|planetary/.test(n))return 'planetary';
+          if(/орбитальн|orbital/.test(n))return 'orbital';
+          if(/^стандартн(?:ый|ая|ое|ые)(?:\s+система мойки)?$|^standard(?:\s+wash(?:ing)?\s+system)?$/.test(n))return 'standard';
+          return '';
+        };
+        const a=kind(value),b=kind(val(k));
+        if(a&&b)return row([k],val(k),equal(a===b,a===b?'Тип системы мойки совпадает':'Типы систем мойки различаются'));
+        return row([k],val(k),compareField(name,value,val(k)));
+      }
+    }
+    if(key==='элементы управления'){
+      const k=find('элементы управления','управление','тип управления');
+      if(!k)return null;
+      const physical=x=>{
+        const n=normName(x);
+        if(/сенсор|touch/.test(n))return 'touch';
+        if(/кнопк|кнопочн|push.button/.test(n))return 'button';
+        if(/поворот|rotary/.test(n))return 'rotary';
+        return '';
+      };
+      const a=physical(value),b=physical(val(k));
+      if(normName(value)===normName(val(k)))return row([k],val(k),result('ok'));
+      if(a&&b)return row([k],val(k),equal(a===b,'Сопоставление физических органов управления'));
+      const logical=x=>/электрон/i.test(x)?'electronic':/механическ/i.test(x)?'mechanical':'';
+      const la=logical(value),lb=logical(val(k));
+      if(!a&&!b&&la&&lb)return row([k],val(k),equal(la===lb,'Тип управления'));
+      return row([k],val(k),{...result('partial','Указан тип управления, способ ввода отдельно не подтверждён'),unconfirmed:true});
     }
     if(key==='верхний разбрызгиватель'){
       const k=find('третий верхний разбрызгиватель','верхний разбрызгиватель');if(k&&(isYes(value)||isNo(value)))return present([k]);
@@ -1510,8 +1576,8 @@ GM_addStyle(`
 .sg-pop .val,.sg-pop .verdict span{white-space:pre-line;overflow-wrap:anywhere}
 #sg-toast.show{opacity:1;visibility:visible;transform:translateX(-50%)}
 `);
-const stTitle = s => s === 'diff' ? 'Расхождение' : s === 'ok' ? 'Совпадает' : s === 'partial' ? 'Частичное совпадение' : 'Только у нас';
-const stLabel = s => ({ ok: 'совпало', diff: 'расхождение', partial: 'частично', only_off: 'без соответствия у нас', only_ours: 'только у нас' })[s] || s;
+const stTitle = (s,unconfirmed=false) => s === 'diff' ? 'Расхождение' : s === 'ok' ? 'Совпадает' : s === 'partial' ? (unconfirmed?'Не подтверждено':'Частичное совпадение') : 'Только у нас';
+const stLabel = (s,unconfirmed=false) => s==='partial'&&unconfirmed?'не подтверждено':(({ ok: 'совпало', diff: 'расхождение', partial: 'частично', only_off: 'без соответствия у нас', only_ours: 'только у нас' })[s] || s);
 
 const root = document.createElement('div');
 root.id = 'sg-root';
@@ -1534,7 +1600,7 @@ function makeInline(rec) {
   const b = document.createElement('button');
   b.type = 'button'; b.className = 'sg-inline sg-st-' + rec.status;
   b.innerHTML = (SVG[rec.status] || SVG.info) + '<span>оф.</span>';
-  b.title = stTitle(rec.status);
+  b.title = stTitle(rec.status,rec.unconfirmed);
   b.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); showPop(b, rec); };
   return b;
 }
@@ -1543,12 +1609,12 @@ function showPop(anchor, rec) {
   const p = document.createElement('div');
   p.className = 'sg-pop sg-scroll';
   const hits=rec.hits||[rec];
-  const title=rec.manual?'Подтверждено вручную':stTitle(rec.status);
+  const title=rec.manual?'Подтверждено вручную':stTitle(rec.status,rec.unconfirmed);
   p.innerHTML='<b>'+esc(rec.name)+'</b><div class="lbl">У нас</div><div class="val">'+esc(rec.ours)+'</div>'+
     SOURCES.map(src=>{
       const hit=hits.find(r=>r.offSrc===src.name);
       if(!hit)return '<div class="lbl">'+esc(src.name)+'</div><div class="val">'+(rec.missing?.includes(src.name)?'Модель не найдена':'Нет сопоставленного поля')+'</div>';
-      const label=hit.manual?'Подтверждено вручную':hit.combined?'Подтверждено по двум источникам':stTitle(hit.status);
+      const label=hit.manual?'Подтверждено вручную':hit.combined?'Подтверждено по двум источникам':stTitle(hit.status,hit.unconfirmed);
       return '<div class="lbl">'+esc(src.name)+'</div><div class="val sg-source-'+hit.status+'">'+esc(hit.off)+
         '<div class="sg-caption">'+esc(label)+'<button type="button" class="sec cp" data-source="'+hits.indexOf(hit)+'">Копировать</button></div>'+
         (hit.explain?'<small>'+esc(hit.reason||hit.explain)+'</small>':'')+'</div>';
@@ -1609,7 +1675,7 @@ function renderSource(label, srcRes, rows) {
   const trs = probs.map(r => {
     const i = register(r);
     return '<tr class="' + r.status + '"><td class="f">' + esc(r.name) + '</td><td class="o">' + esc(r.ours || '—') + '</td><td>' + esc(r.off || '—') + '</td>' +
-      '<td class="a"><button class="sg-inline sg-st-' + r.status + '" data-pop="' + i + '" title="' + stTitle(r.status) + '" style="margin:0">' + (SVG[r.status] || SVG.info) + '</button></td></tr>';
+      '<td class="a"><button class="sg-inline sg-st-' + r.status + '" data-pop="' + i + '" title="' + stTitle(r.status,r.unconfirmed) + '" style="margin:0">' + (SVG[r.status] || SVG.info) + '</button></td></tr>';
   }).join('');
   return '<div class="sg-src">' + head +
     '<div class="sg-stats"><div class="sg-chips"><span class="sg-chip diff"><i>расхожд.</i> ' + diffs.length + '</span><span class="sg-chip partial"><i>частично</i> ' + part.length + '</span><span class="sg-chip ok"><i>совпало</i> ' + ok + '</span></div></div>' +
@@ -1699,7 +1765,7 @@ function exportCsv() {
   if (!lastReport) return toast('Нет данных');
   const head = ['URL', 'Модель', 'Название', 'Источник', 'Поле', 'У нас', 'Официально', 'Статус', 'Пояснение'];
   const lines = [head.map(csvEsc).join(';')];
-  const push = (url, model, title, r) => lines.push([url, model, title, r.offSrc || '', r.name, r.ours, r.off, stLabel(r.status), r.explain || ''].map(csvEsc).join(';'));
+  const push = (url, model, title, r) => lines.push([url, model, title, r.offSrc || '', r.name, r.ours, r.off, stLabel(r.status,r.unconfirmed), r.explain || ''].map(csvEsc).join(';'));
   if (lastReport.type === 'product') lastReport.rows.forEach(r => push(lastReport.url, lastReport.models.join('+'), lastReport.title, r));
   else lastReport.items.forEach(it => it.rows.forEach(r => push(it.href, it.models.join('+'), it.title, r)));
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
@@ -2033,4 +2099,4 @@ init();
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.3", "file": "smeg-spec-cheker.user.js"});
+})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.4", "file": "smeg-spec-cheker.user.js"});
