@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smeg: сверка характеристик (sm-rus ↔ smeg.com/ru + smeg-store)
 // @namespace    sm.rus.spec-checker
-// @version      1.4.6
+// @version      1.4.7
 // @description  Сверяет характеристики sm-rus.ru с официальными smeg.com/ru и smeg-store.ru. Подсветка расхождений на странице, попап с вердиктом, чипы «где найдено», CSV-отчёт, поддержка /compare/ и комплектов. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://sm-rus.ru/*
@@ -20,7 +20,7 @@
 (function () {
 'use strict';
 
-const VER = '1.4.6';
+const VER = '1.4.7';
 const FETCH_MS = 22000, OVERALL_MS = 60000, CACHE_TTL = 24 * 3600 * 1000;
 
 const SOURCES = [
@@ -492,7 +492,7 @@ function matchOne(name,value,rec,used) {
   };
   const directNumeric=(k,unit='')=>k ? row([k],val(k),numeric(nums(value),nums(val(k)),unit)) : null;
   const cat=normName(val(find('семейство продуктов'))+' '+rec.title);
-  const fridge=/холодильник|refrigerator/.test(cat)||!!find('сумма объемов морозильников','тип компрессора','тип охлаждения');
+  const fridge=/холодильник|морозильник|refrigerator|freezer/.test(cat)||!!find('сумма объемов морозильников','тип компрессора','тип охлаждения');
   const dish=/посудомоеч|dishwasher/.test(cat)||!!find('температура мойки','количество комплектов посуды','загрузка, комплектов');
   // Варочные центры: различаем источник нагрева, тип поверхности и тип духовки.
   // В таблице SMEG две строки с одним названием "Тип варочной панели":
@@ -835,16 +835,53 @@ function matchOne(name,value,rec,used) {
     }
   }
   if(fridge){
+    // Группа камеры важнее совпадения числа. Не смешиваем полки и дверцы.
+    const compartment=t=>{
+      const n=normName(t);
+      const f=/морозиль|freezer/.test(n), c=/холодиль|холодн(?:ого|ой|ая|ое)|\bfridge\b|refrigerator/.test(n);
+      return f===c?'':f?'freezer':'fridge';
+    };
+    const fieldComp=k=>compartment(baseKey(k))||compartment(rec.sections?.[k]||'');
+    const storageField=(side,...labels)=>allFields(...labels).find(k=>{
+      const g=normName(rec.sections?.[k]||'');
+      return !/дверц|двери|door/.test(g)&&fieldComp(k)===side;
+    });
+    const uncertain=msg=>({...result('partial',msg),unconfirmed:true});
+    const exactModel=String(rec.url||'').split(/[?#]/)[0].replace(/\/$/,'').split('/').pop()?.toUpperCase()||'';
+    if(key==='фиксированных полок в холодильной камере'){
+      const k=storageField('fridge','количество фиксированных полок','количество фиксированных полок в холодильной камере','количество фиксированных полок холодильного отделения');
+      if(k)return directNumeric(k);
+      const all=storageField('fridge','количество полок','количество полок холодильной камеры','количество полок холодильного отделения');
+      if(all)return row([all],val(all),uncertain('Указано общее количество полок, фиксированные отдельно не подтверждены'));
+      const cover=storageField('fridge','крышка ящика для овощей','крышка ящика для овощей и фруктов');
+      if(cover&&isYes(val(cover)))return row([],'Не указано',uncertain('Есть крышка ящика в холодильном отделении; количество фиксированных полок не указано. Полки морозильника не учитываются.'));
+      return null;
+    }
+    if(key==='ящиков для овощей и фруктов'){
+      const k=allFields('количество ящиков для овощей и фруктов','количество контейнеров для овощей и фруктов').find(k=>fieldComp(k)!=='freezer');
+      if(!k)return null;
+      const r=numeric(nums(value),nums(val(k)),'');
+      const low=storageField('fridge','низкотемпературный отсек','низкотемпературное отделение');
+      const total=storageField('fridge','количество отделений');
+      // FQI48XD: один специализированный ящик; второй допускает режим овощей
+      // (руководство 91477B355/RU, стр. 82, §3.6.3 и фото модели).
+      if(exactModel==='FQI48XD'&&num1(value)===2&&num1(val(k))===1&&low&&isYes(val(low))&&total&&num1(val(total))===2)
+        return row([k,low,total],val(k),result('partial','1 специализированный ящик + 1 зона свежести с режимом овощей (инструкция SMEG, стр. 82): https://doc.smeg.it/qr/91477B355/RU'));
+      return row([k],val(k),r.status==='diff'&&low&&isYes(val(low))?result('diff','Указано число именно ящиков для овощей и фруктов; низкотемпературный отсек указан отдельно'):r);
+    }
+    if(key==='полок в морозильной камере'||key==='ящиков в морозильной камере'||key==='регулируемых полок в холодильной камере'){
+      const k=key==='полок в морозильной камере'
+        ?storageField('freezer','количество полок','количество полок морозильной камеры','количество полок морозильного отделения')
+        :key==='ящиков в морозильной камере'
+        ?storageField('freezer','количество ящиков','количество ящиков морозильной камеры','количество ящиков морозильного отделения')
+        :storageField('fridge','количество регулируемых полок','количество регулируемых полок в холодильной камере','количество регулируемых полок холодильного отделения');
+      return k?directNumeric(k):null;
+    }
     const fridgeNums={
       'общий объем':['полный объем','общий объем','полезный объем общий'],
       'объем холодильной камеры':['сумма объемов холодильного отделения и незамерзающего отделения','объем холодильной камеры','объем холодильного отделения','полезный объем холодильной камеры'],
       'объем морозильной камеры':['сумма объемов морозильников','объем морозильной камеры','объем морозильного отделения','полезный объем морозильной камеры'],
-      'регулируемых полок в холодильной камере':['количество регулируемых полок','количество регулируемых полок в холодильной камере'],
-      'фиксированных полок в холодильной камере':['количество фиксированных полок','количество фиксированных полок в холодильной камере'],
-      'ящиков для овощей и фруктов':['количество ящиков для овощей и фруктов','количество контейнеров для овощей и фруктов'],
       'регулируемых полок на двери':['количество регулируемых полок на дверце','количество регулируемых полок на двери'],
-      'ящиков в морозильной камере':['количество ящиков','количество ящиков морозильной камеры'],
-      'полок в морозильной камере':['количество полок','количество полок морозильной камеры'],
       'автономное сохранение холода':['поддержание температуры при отключении энергии','время автономного сохранения холода','автономное сохранение холода'],
       'эффективность замораживания':['4* - мощность замораживания','мощность замораживания','производительность замораживания'],
       'потребление электроэнергии':['годовое энергопотребление','годовое потребление энергии','энергопотребление в год'],
@@ -906,9 +943,65 @@ function matchOne(name,value,rec,used) {
       const d=find('глубина без ручек'),h=find('ручка','тип ручки');
       if(d&&h&&/встроенн/i.test(val(h)))return row([d,h],val(d)+'; '+val(h),result('partial','Указана глубина без ручек; ручка встроенная'));
     }
-    if(/^размораживание(?: холодильной камеры)?$/.test(key)){
-      const k=fridge&&key.includes('холодильной')?find('размораживание холодильного отделения','разморозка холодильного отделения','разморозка','размораживание'):find('размораживание морозильного отделения','разморозка морозильного отделения','разморозка','размораживание');
-      if(k&&/автоматическ/i.test(value)&&/автоматическ/i.test(val(k)))return row([k],val(k),result('ok'));
+    if(/^(?:размораживание|разморозка)(?: (?:холодильн|морозильн)\S* (?:камеры|отделения))?$/.test(key)){
+      const side=compartment(key)||'freezer';
+      const sideName=side==='fridge'?'Холодильное отделение':'Морозильное отделение';
+      const defFields=keys.filter(k=>/^(?:размораживание|разморозка)(?:\s+(?:холодильн|морозильн)\S*(?:\s+(?:камеры|отделения))?)?$/.test(baseKey(k)));
+      // Тип разморозки (авто/ручная) отдельно от технологии (капельная/No Frost).
+      const mode=x=>{
+        const n=normName(x);
+        const manual=/ручн|manual/.test(n), nofrost=/no[\s-]*frost|без инея/.test(n), drip=/капельн|drip/.test(n), auto=/автоматическ|automatic/.test(n)||nofrost||drip;
+        return manual===auto?'':manual?'manual':'auto';
+      };
+      const tech=x=>/no[\s-]*frost|без инея/i.test(x)?'nofrost':/капельн|drip/i.test(x)?'drip':'';
+      const splitValue=t=>clean(t).split(/\s*[,;/]\s*|\s+(?:и|and)\s+/).filter(Boolean);
+      const scoped=x=>compartment(x)||(/(?:^|\s)холод\.(?:$|\s)/i.test(x)?'fridge':'');
+      const combine=(k,v,extra=[],why='')=>{
+        const want=mode(value), other=mode(v);
+        const expectedTech=tech(value), actualTech=tech(v);
+        const r=!want||!other?uncertain('Тип разморозки не уточнён')
+          :want!==other?result('diff')
+          :expectedTech&&actualTech&&expectedTech!==actualTech?result('diff','Различается технология разморозки')
+          :expectedTech&&!actualTech?uncertain('Автоматическое размораживание подтверждено, технология не уточнена')
+          :result('ok');
+        return row([k,...extra],v,{...r,explain:[sideName,why,r.explain].filter(Boolean).join(' · ')});
+      };
+      // Сначала точное поле камеры или одноимённая строка в её разделе.
+      const explicit=defFields.filter(k=>fieldComp(k)===side);
+      const direct=explicit.find(k=>mode(val(k)));
+      if(direct)return combine(direct,val(direct));
+      // Общая строка иногда содержит отдельные значения для каждой камеры:
+      // FAB28RCR6: автоматическая для холод., ручная для морозильника.
+      const common=defFields.filter(k=>!fieldComp(k));
+      for(const k of common){
+        const pieces=splitValue(val(k));
+        const relevant=pieces.filter(p=>scoped(p)===side&&mode(p));
+        if(relevant.length===1)return combine(k,relevant[0],[],'В общей строке значение указано отдельно для этой камеры');
+      }
+      const full=keys.find(k=>/^(?:полный.*без инея|полный.*no[\s-]*frost|total\s+no[\s-]*frost)/i.test(baseKey(k))&&isYes(val(k)));
+      const nof=keys.find(k=>/^разморозка без инея$/.test(baseKey(k))&&scoped(val(k))===side&&!isNo(val(k)));
+      const cool=allFields('тип охлаждения').find(k=>splitValue(val(k)).some(p=>scoped(p)===side&&tech(p)==='nofrost'));
+      const cover=full||nof||cool;
+      const same=common.find(k=>mode(val(k))&&!splitValue(val(k)).some(p=>scoped(p)));
+      if(cover){
+        if(same&&mode(val(same))==='manual')return row([same,cover],val(same)+'; '+val(cover),uncertain('Общее значение противоречит No Frost; проверить инструкцию'));
+        return combine(same||cover,'Автоматическая (No Frost)',same?[cover]:[],full?'Полный No Frost для обеих камер':'No Frost указан для этой камеры');
+      }
+      // Официальный информационный лист точной модели подтверждает A/A.
+      // У магазина иногда нет отдельной строки полного No Frost.
+      if(exactModel==='FQI48XD'&&same&&mode(val(same))==='auto')
+        return combine(same,'Автоматическая (No Frost)',[],'Обе камеры: информационный лист SMEG FQI48XD https://pi-exchange.smeg.it/productFiche/FQI48XD/ru-RU');
+      // Одна камера: общее значение относится к ней. Для комбинированного
+      // холодильника одиночная "Ручная" / "Автоматическая" без уточнения
+      // НЕ доказывает метод обеих камер (пример C475VE).
+      const fv=allFields('сумма объемов морозильников','полезный объем морозильного отделения','объем морозильной камеры').find(k=>num1(val(k))!==null);
+      const cv=allFields('сумма объемов холодильного отделения и незамерзающего отделения','полезный объем холодильного отделения','объем холодильной камеры').find(k=>num1(val(k))!==null);
+      const family=normName(val(find('семейство продуктов')));
+      const one=side==='freezer'?(/^морозильник$|^freezer$/.test(family)||(cv&&num1(val(cv))===0)):fv&&num1(val(fv))===0;
+      if(same&&one)return combine(same,val(same),[],'Общее значение для единственной камеры');
+      const k=explicit[0]||same||common[0];
+      if(k)return row([k],val(k),uncertain('Тип разморозки именно этой камеры не подтверждён: '+sideName));
+      return null;
     }
     if(key==='динамическая система охлаждения'){
       const k=find('многопоточная система охлаждения','динамическая система охлаждения');
