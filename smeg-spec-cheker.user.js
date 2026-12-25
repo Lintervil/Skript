@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smeg: сверка характеристик (sm-rus ↔ smeg.com/ru + smeg-store)
 // @namespace    sm.rus.spec-checker
-// @version      1.4.8
+// @version      1.4.9
 // @description  Сверяет характеристики sm-rus.ru с официальными smeg.com/ru и smeg-store.ru. Подсветка расхождений на странице, попап с вердиктом, чипы «где найдено», CSV-отчёт, поддержка /compare/ и комплектов. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://sm-rus.ru/*
@@ -20,7 +20,7 @@
 (function () {
 'use strict';
 
-const VER = '1.4.8';
+const VER = '1.4.9';
 const FETCH_MS = 22000, OVERALL_MS = 60000, CACHE_TTL = 24 * 3600 * 1000;
 
 const SOURCES = [
@@ -499,6 +499,160 @@ function matchOne(name,value,rec,used) {
   // технология (индукция/газ) и источник энергии (электричество/газ).
   const baseKey=k=>fieldKey(k.split(' — ')[0]);
   const allFields=(...labels)=>keys.filter(k=>labels.map(fieldKey).includes(baseKey(k)));
+  const hood=/вытяжка|cooker hood|range hood|\bhood\b/.test(cat)||!!find('тип вытяжки');
+  if(hood){
+    const uncertain=msg=>({...result('partial',msg),unconfirmed:true});
+    const group=k=>rec.sections?.[k]||k.split(' — ')[1]||'';
+    const model=String(rec.url||'').split(/[?#]/)[0].replace(/\/$/,'').split('/').pop()?.toUpperCase()||'';
+    // Только проверенные монтажные чертежи (максимум, язык PDF, минимум, глубина).
+    const drawings={
+      KBT600XE:[1080,'en-ZW'],KBT700XE:[1080,'en-ZW'],KBT900XE:[1080,'en-ZW'],KBT1200XE:[1080,'en-ZW'],
+      KBT600VE:[1075,'en-ZW',null,470],KBT900VE:[1075,'en-GB',null,470],
+      KIV90XE:[1080,'en-GB',870]
+    };
+    const d=drawings[model];
+    const drawingUrl=d?'https://pi-exchange.smeg.it/catalog/'+model+'/'+d[1]+'#page=3':'';
+    const speed=t=>{
+      const n=normName(t);
+      if(/интенсивн|турбо|\bboost\b/.test(n))return 99;
+      const d=n.match(/(?:^|\s)([1-9])\s*(?:[-–—]\s*(?:я|й|ая|ой|го|ую))?\s*скорост(?:ь|и)|\bspeed\s*([1-9])\b/);
+      if(d)return +(d[1]||d[2]);
+      const words=['перв','втор','треть','четверт','пят'];
+      const i=words.findIndex(w=>new RegExp(w+'\\S*\\s+скорост').test(n));
+      return i<0?0:i+1;
+    };
+    const fieldSpeed=k=>speed(group(k))||speed(baseKey(k));
+    const ownKey=key.replace(/\s*(?:,|\()\s*(?:м[³ᶟ3]|m[³ᶟ3])\s*\/\s*(?:ч|h)\)?$/i,'').trim();
+    const namedSpeed=speed(ownKey);
+    const stepLabel=n=>n===99?'Интенсивный режим':n+'-я скорость';
+    const bySpeed=(fs,n)=>fs.find(k=>fieldSpeed(k)===n);
+    const measured=(k,unit,why='',extra=[])=>{
+      const r=numeric(nums(value),nums(val(k)),unit);
+      return row([k,...extra],val(k),{...r,explain:[why,r.explain].filter(Boolean).join(' · ')});
+    };
+    if(key==='освещение'||key==='тип освещения'){
+      const k=find('тип подсветки','тип освещения','тип ламп подсветки');
+      if(!k)return null;
+      const lamp=x=>/светодиод|\bled\b/.test(normName(x))?'led':/галоген/.test(normName(x))?'halogen':/накаливан/.test(normName(x))?'incandescent':'';
+      const a=lamp(value),b=lamp(val(k));
+      return row([k],val(k),a&&b?equal(a===b,'Тип освещения'):compareField(name,value,val(k)));
+    }
+    if(/^(?:максимальный )?уровень шума(?:\b|$|\s)/.test(ownKey)){
+      // В IEC один и тот же заголовок повторяется в каждой секции скорости.
+      const fields=keys.filter(k=>/^уровень шума(?:\s|$|\()/.test(baseKey(k))&&nums(val(k)).length===1);
+      const n=namedSpeed||1;
+      if(/^максимальный уровень шума/.test(ownKey)&&!namedSpeed){
+        const max=find('максимальный уровень шума');
+        if(max)return measured(max,'дБ','Максимальный уровень шума');
+        return null;
+      }
+      const k=bySpeed(fields,n);
+      if(k)return measured(k,'дБ',stepLabel(n));
+      // Декларируемый минимум/максимум — резерв, только если нет IEC данной скорости.
+      const fallback=n===1?find('акустическое давление на минимальной скорости','уровень шума на минимальной скорости'):n===99?find('акустическое давление при интенсивном режиме'):null;
+      if(fallback)return measured(fallback,'дБ',stepLabel(n)+' (энергетическая маркировка; IEC по скорости не указан)');
+      return null;
+    }
+    if(/^(?:максимальная )?производительность(?:\s|$|\()/.test(ownKey)){
+      const rates=keys.filter(k=>/^(?:максимальная )?производительность(?:\s|$|\()/.test(baseKey(k))&&fieldSpeed(k)&&nums(val(k)).length===1&&!/^производительность (?:в|при) интенсивном режиме$/.test(baseKey(k)));
+      const regular=rates.filter(k=>fieldSpeed(k)!==99).sort((a,b)=>fieldSpeed(b)-fieldSpeed(a));
+      const boost=bySpeed(rates,99);
+      const qb=allFields('производительность в интенсивном режиме','производительность при интенсивном режиме').find(k=>num1(val(k))>0);
+      const qm=allFields('производительность на максимальной скорости').find(k=>num1(val(k))>0);
+      const free=keys.find(k=>baseKey(k)==='максимальная производительность'&&!fieldSpeed(k)&&num1(val(k))>0);
+      const explicitFree=/свободн.*(?:выход|отвод)|free outlet/.test(ownKey);
+      if(explicitFree)return free?measured(free,'м³/ч','Свободный выход воздуха'):null;
+      if(namedSpeed){
+        const k=bySpeed(rates,namedSpeed);
+        if(k)return measured(k,'м³/ч',stepLabel(namedSpeed));
+        if(namedSpeed===99&&qb)return measured(qb,'м³/ч','Интенсивный режим (энергетическая маркировка)');
+        return null;
+      }
+      const maxRegular=/на максимальной скорости/.test(ownKey);
+      const minRegular=/на минимальной скорости/.test(ownKey);
+      const iecOnly=/\biec\b/i.test(ownKey);
+      if(minRegular){
+        const k=bySpeed(rates,1)||find('производительность на минимальной скорости');
+        return k?measured(k,'м³/ч','1-я скорость'):null;
+      }
+      // Общая максимальная производительность = Qboost при наличии boost,
+      // иначе Qmax. Не путаем с free outlet и скоростью 1.
+      const useBoost=!maxRegular&&(qb||boost);
+      const declared=useBoost?qb:qm;
+      const iec=useBoost?boost:regular[0];
+      const k=iecOnly?(iec||declared):(declared||iec);
+      if(k){
+        const count=find('количество скоростей');
+        const intensity=find('интенсивный режим','интенсивная скорость');
+        const missingBoost=!maxRegular&&!useBoost&&intensity&&isYes(val(intensity));
+        const incomplete=!declared&&iec&&fieldSpeed(iec)!==99&&(count?num1(val(count))>fieldSpeed(iec):fieldSpeed(iec)===1);
+        if(missingBoost||incomplete)return row([k],val(k),uncertain(missingBoost?'Указан максимум обычного режима, производительность интенсивного не подтверждена':'Найдена только первая скорость, общий максимум не подтверждён'));
+        const why=useBoost?'Интенсивный режим':declared?'Максимальная обычная скорость':stepLabel(fieldSpeed(k));
+        const alt=declared&&iec&&declared!==iec&&num1(val(declared))!==num1(val(iec))? (k===declared?iec:declared):null;
+        const note=alt?' · '+(k===declared?'IEC ('+stepLabel(fieldSpeed(iec))+')':'Энергетическая маркировка')+': '+val(alt):'';
+        return measured(k,'м³/ч',why+(k===declared?' (энергетическая маркировка)':' (данные скорости)')+note,alt?[alt]:[]);
+      }
+      if(free)return row([free],val(free),uncertain('Указана производительность свободного выхода; нормированный максимум по скоростям не найден'));
+      return null;
+    }
+    // Не используем номинальную мощность из секций отдельных скоростей
+    // для поля мощности подключения прибора.
+    if(key==='мощность подключения'||key==='мощность подключения к электричеству'){
+      const k=allFields('мощность подключения','номинальная мощность','присоединительная мощность').find(k=>!fieldSpeed(k)&&(/электрич.*подключен|электроподключен/i.test(group(k))||baseKey(k)!=='номинальная мощность'));
+      if(k){
+        const a=powerUnit(name)||powerUnit(value),b=powerUnit(k)||powerUnit(val(k))||(rec.source==='store'?'вт':'');
+        if(a&&b)return row([k],val(k),numeric(nums(value).map(n=>scale(n,a)),nums(val(k)).map(n=>scale(n,b)),'Вт'));
+      }
+      return null;
+    }
+    // У стеклянных KBT600VE/KBT900VE полный выступ стекла 470 мм на чертеже,
+    // даже если логистическая таблица указывает 450 мм.
+    if(key==='глубина'&&d?.[3]){
+      const u=lengthUnit(value)||lengthUnit(name);
+      const n=nums(value);
+      if(u&&n.length===1){
+        const localMm=scale(n[0],u);
+        const k=allFields('глубина изделия','глубина продукта','глубина').find(k=>!/упаков|ниша/i.test(group(k)));
+        if(localMm===d[3])return row(['Монтажная схема '+model,k],d[3]+' мм',result('ok','Полная глубина по чертежу; в логистике может быть 450 мм · '+drawingUrl));
+      }
+    }
+    if(key==='высота'||/^(?:максимальная|минимальная) высота(?: вытяжки| с коробом)?$/.test(key)||key==='высота с коробом'){
+      const all=keys.find(k=>/^(размеры|габариты)( изделия| продукта)?( \([вшгхx× ]+\))?$/.test(baseKey(k))&&nums(val(k)).length===3);
+      const body=allFields('высота изделия','высота продукта','высота').find(k=>!fieldSpeed(k)&&!/упаков|ниша/i.test(group(k)));
+      const bkey=body||all;
+      const bu=bkey&&(lengthUnit(val(bkey))||lengthUnit(bkey)||(rec.source==='store'?'мм':''));
+      const bn=body?num1(val(body)):all?nums(val(all))[(normName(all).match(/([вшг])\s*[xх×]\s*([вшг])\s*[xх×]\s*([вшг])/)?.slice(1).join('')||'вшг').indexOf('в')]:null;
+      const bmm=bu&&bn!=null?scale(bn,bu):null;
+      const au=lengthUnit(value)||lengthUnit(name);
+      const amm=au&&nums(value).length===1?scale(num1(value),au):null;
+      const max=allFields('максимальная высота','максимальная высота вытяжки','максимальная высота с коробом','высота с коробом','высота с воздуховодом','высота вытяжки с коробом').find(k=>!fieldSpeed(k));
+      const min=allFields('минимальная высота','минимальная высота вытяжки','минимальная высота с коробом').find(k=>!fieldSpeed(k));
+      const explicitMin=/^минимальная/.test(key), explicitMax=/^максимальная|с коробом/.test(key);
+      const heightRow=(k,v,why,mm,extra=[])=>row([k,...extra],v,amm==null?uncertain('Единицы/значение высоты не уточнены'): {...numeric([amm],[mm],'мм'),explain:why+' · '+amm+' и '+mm+' мм'});
+      const chosen=explicitMin?min:max;
+      if(chosen){
+        const u=lengthUnit(val(chosen))||lengthUnit(chosen)||(rec.source==='store'?'мм':'');
+        if(u&&nums(val(chosen)).length===1)return heightRow(chosen,val(chosen),'Полная высота вытяжки',scale(num1(val(chosen)),u));
+      }
+      // Монтажный габарит не равен высоте корпуса из логистической таблицы.
+      if(d&&amm!=null&&(!explicitMin||d[2])){
+        const target=explicitMin?d[2]:d[0];
+        const src=drawingUrl;
+        const note='По монтажной схеме '+(explicitMin?'минимальная':'максимальная')+' высота с коробом '+target+' мм'+(bmm!=null?'; в таблице '+bmm+' мм':'')+' · '+src;
+        // Оба строго документированных габарита допустимы только для поля
+        // без уточнения, при этом поясняем, какая именно высота приведена.
+        if(!explicitMax&&!explicitMin&&bmm===amm)return heightRow(bkey,bmm+' мм','Высота по таблице; максимальная с коробом '+d[0]+' мм · '+src,bmm);
+        return heightRow('Монтажная схема '+model,target+' мм',note,target,bkey?[bkey]:[]);
+      }
+      if(explicitMin||explicitMax)return bkey?row([bkey],val(bkey),uncertain('Полная/предельная высота с коробом отдельно не указана; требуется монтажная схема')):null;
+      // Для настенной/островной модели с коробом расхождение "высота"
+      // vs логистика не означает автоматически ошибку карточки.
+      const type=normName(val(find('тип вытяжки'))+' '+val(find('дизайн')));
+      if(bmm!=null&&amm!=null&&amm>bmm&&/настенн|островн|t-образ|т-образ|камин|купольн|decorative|island/.test(type)&&!/встраива|выдвижн|телескопическ.*встроен/.test(type))
+        return row([bkey],bmm+' мм',uncertain('Указана высота продукта; полная высота с коробом не подтверждена. Проверить монтажную схему.'));
+      // Для встроенной вытяжки без короба сохраняется обычное сравнение размеров.
+    }
+  }
   const cooker=/варочн.*центр|cooker|range cooker/.test(cat)||!!find('конфигурация плиты','количество духовок','тип основной духовки');
   const oven=cooker||/духов|oven/.test(cat);
   const hobList=/^(?:дополнительные )?(?:функции|опции|функции и опции) (?:(?:индукционной|электрической|стеклокерамической|газовой) )?варочной (?:панели|поверхности)$/.test(key);
