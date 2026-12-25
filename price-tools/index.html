@@ -645,6 +645,17 @@
 #pt-caption{color:#ffc7a6}
 @media(max-width:740px){.pt-release{grid-template-columns:1fr;gap:15px}.pt-demo{padding:10px}.pt-intro p{font-size:14px}}
 @media(prefers-reduced-motion:reduce){.pt-result span{transition:none}}
+.pt-demo{position:relative;overflow:hidden}
+.pt-pointer{position:absolute;left:0;top:0;width:23px;height:29px;pointer-events:none;filter:drop-shadow(0 2px 3px #000b);transition:transform .65s cubic-bezier(.25,.68,.34,1);z-index:2}
+.pt-pointer[hidden]{display:none}
+.pt-demo button.pt-target{animation:pt-tap 3s ease-out}
+@keyframes pt-tap{0%,55%{box-shadow:0 0 0 0 #ffbb8000}75%,92%{box-shadow:0 0 0 4px #ffbb8050;border-color:#ffc997}100%{box-shadow:0 0 0 1px #ffbb8050}}
+.pt-shop span{animation:pt-mark .65s ease-out}
+@keyframes pt-mark{from{transform:translateY(7px);background:#378264}}
+.pt-sample{min-height:145px}
+.pt-result span{visibility:hidden}
+[data-step="0"] .pt-result:first-child span,[data-step="2"] .pt-result:nth-child(2) span{visibility:visible}
+@media(prefers-reduced-motion:reduce){.pt-demo *{transition:none!important;animation:none!important}}
 </style>
 </head>
 <body>
@@ -669,6 +680,7 @@
     <div class="pt-controls"><button id="pt-play" type="button">Пауза</button><a href="#scriptsGrid">К обновлениям ↓</a></div>
   </div>
   <div class="pt-demo">
+    <svg aria-hidden="true" hidden class="pt-pointer" viewBox="0 0 24 30"><path d="M2 2L21 16H13L18 26L13 28L8 18L2 24Z" fill="#fff" stroke="#1b1310" stroke-width="1.7" stroke-linejoin="round"/></svg>
     <div class="pt-top"><span>Пример сверки</span><button type="button" data-scene="1">Свернуть все</button></div>
     <div class="pt-switch"><button type="button" data-scene="0">1 · SI2641D</button><button type="button" data-scene="2">2 · SOP6102TG</button></div>
     <div class="pt-sample">
@@ -682,20 +694,34 @@
 <script>
 (()=>{
  const root=document.querySelector('.pt-demo'),play=document.getElementById('pt-play');
- let step=0,timer;
- const labels=['01 · Нажмите «Свернуть все»','02 · Выберите вторую модель','03 · Перейдите к глубине на сайте','04 · Вернитесь к результатам'];
+ const pointer=root.querySelector('.pt-pointer');
+ let step=0,timer,move;
+ const labels=['01 · Сверните все модели','02 · Выберите второй товар','03 · Перейдите к строке «Глубина»','04 · Вернитесь к результатам','05 · Сверка открыта на прежнем месте'];
+ const targets=['.pt-top button','.pt-switch button:last-child','.pt-result button','.pt-shop button','.pt-switch button:first-child'];
+ function point(){
+   if(!timer)return;
+   const target=root.querySelector(targets[step]),box=target.getBoundingClientRect(),base=root.getBoundingClientRect();
+   pointer.style.transform='translate('+(box.right-base.left-12)+'px,'+(box.bottom-base.top-9)+'px)';
+   target.classList.add('pt-target');
+ }
  function show(i){
-   step=i; root.dataset.step=i;
+   clearTimeout(move);
+   root.querySelector('.pt-target')?.classList.remove('pt-target');
+   step=i;const scene=i===4?2:i;root.dataset.step=scene;
    document.getElementById('pt-caption').textContent=labels[i];
-   root.querySelectorAll('.pt-switch button').forEach((b,j)=>b.setAttribute('aria-pressed',String(j===0?i===0:i===2)));
+   root.querySelectorAll('.pt-switch button').forEach((b,j)=>b.setAttribute('aria-pressed',String(j===0?scene===0:scene===2)));
+   if(timer)move=setTimeout(point,410);
  }
  function run(on){
-   clearInterval(timer);timer=on?setInterval(()=>show((step+1)%4),3200):null;
+   clearInterval(timer);timer=on?setInterval(()=>show((step+1)%5),3200):null;
+   pointer.toggleAttribute('hidden',!on);
    play.textContent=on?'Ⅱ Пауза':'▷ Смотреть пример';
+   show(step);
  }
- root.querySelectorAll('[data-scene]').forEach(b=>b.onclick=()=>{run(false);show(+b.dataset.scene)});
+ root.querySelectorAll('[data-scene]').forEach(b=>b.onclick=()=>{run(false);show(b.closest('.pt-shop')?4:+b.dataset.scene)});
  play.onclick=()=>run(!timer);
- show(0);run(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+ window.addEventListener('resize',point);
+ run(!matchMedia('(prefers-reduced-motion: reduce)').matches);
 })();
 </script>
 
