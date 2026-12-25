@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Miele Store: сверка характеристик с официальными сайтами
 // @namespace    miele-store.spec-checker
-// @version      3.29.0
+// @version      3.29.1
 // @description  Сверяет miele-store.ru только с официальными сайтами Miele DE, UK, COM и KZ по кнопке; показывает источник каждого найденного параметра. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @match        https://miele-store.ru/*
 // @match        https://www.miele-store.ru/*
@@ -42,7 +42,7 @@
       if (!box) {
         box = document.createElement('div');
         box.id = 'ms3-run-status';
-        box.innerHTML = '<strong>Сверка Miele v3.29.0</strong><div class="ms3-run-status__text"></div><button type="button">Повторить</button>';
+        box.innerHTML = '<strong>Сверка Miele v3.29.1</strong><div class="ms3-run-status__text"></div><button type="button">Повторить</button>';
         box.style.cssText = 'position:fixed;left:16px;top:16px;z-index:2147483647;width:min(460px,calc(100vw - 32px));padding:10px 12px;border:1px solid #d6dce4;border-radius:12px;background:#fffaf0;color:#17212b;box-shadow:0 8px 24px #0003;font:13px Arial,sans-serif';
         document.documentElement.appendChild(box);
         const button = box.querySelector('button');
@@ -2133,7 +2133,7 @@
   }
 
   function initDealer() {
-    try { GM_registerMenuCommand('Сверить характеристики v3.29.0', run); } catch (_) {}
+    try { GM_registerMenuCommand('Сверить характеристики v3.29.1', run); } catch (_) {}
     ensureLaunchButton('Сверить с оф. сайтом', run);
   }
 
@@ -2202,11 +2202,11 @@
 #ms3-summary-dialog[data-ptn] button.ptn-btn,#ms3-summary-dialog[data-ptn] button.ptn-link,#ms3-summary-dialog[data-ptn] button.ptn-fold,.ptn-restore,.ptn-pop-jump{box-sizing:border-box;cursor:pointer;appearance:none;font:600 12px/1.35 system-ui!important;text-transform:none!important;white-space:nowrap;letter-spacing:normal;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:7px 10px!important;border-radius:8px!important;color:var(--t)!important;background:transparent!important;border:1px solid #8896a664!important;height:auto!important;min-width:0}
 #ms3-summary-dialog[data-ptn] .ptn-links .ptn-btn{max-width:min(290px,70vw);overflow:hidden;text-overflow:ellipsis;display:block}
 #ms3-summary-dialog[data-ptn] .ptn-btn:hover,#ms3-summary-dialog[data-ptn] .ptn-btn[aria-current=true],#ms3-summary-dialog[data-ptn] button.ptn-link:hover,.ptn-restore,.ptn-pop-jump{background:#990019!important;color:white!important;border-color:transparent!important}
-#ms3-summary-dialog[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:L#670014!important}
+#ms3-summary-dialog[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:#990019!important}
 #ms3-summary-dialog[data-ptn] button.ptn-fold{display:flex;width:100%;margin:12px 0 6px;justify-content:space-between;text-align:left;white-space:normal;background:var(--p)!important;border-left:4px solid #990019!important;padding:12px!important;font-size:14px!important}
 #ms3-summary-dialog[data-ptn] .ptn-fold:after{content:'−';margin-left:8px;font-size:18px}
 #ms3-summary-dialog[data-ptn] .ptn-fold[aria-expanded=false]:after{content:'+'}
-#ms3-summary-dialog[data-ptn] .ptn-select,#ms3-summary-dialog[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
+#ms3-summary-dialog[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
 .ptn-restore{position:fixed;right:14px;bottom:16px;z-index:2147483647;pointer-events:auto;box-shadow:0 6px 24px #0004;padding:12px 18px!important}
 .ptn-pop-jump{margin:8px 0}
 #ms3-summary-dialog[data-ptn] table{overflow-wrap:anywhere}
@@ -2222,7 +2222,7 @@
 
 #ms3-summary-dialog[data-ptn] .ptn-links{position:relative}
 #ms3-summary-dialog[data-ptn] .ptn-scroll{scroll-padding-top:8px}
-#ms3-summary-dialog[data-ptn] .ptn-select:focus-visible,#ms3-summary-dialog[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #990019}
+#ms3-summary-dialog[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #990019}
 #ms3-summary-dialog[data-ptn] .ptn-line .ptn-btn:last-child{margin-left:auto}
 #ms3-summary-dialog[data-ptn] .ptn-fold:hover{border-color:#990019!important}
 #ms3-summary-dialog[data-ptn] .ptn-scroll[class*="ptn-scroll"] table{font-variant-numeric:tabular-nums}
@@ -2230,7 +2230,7 @@
    (tv?scope:document.head).append(css);
    body.classList.add('ptn-scroll');
    const bar=make('div','ptn-bar');body.before(bar);
-   let groups=[],active=0,entries=[],restore,rememberTop=0,select;
+   let groups=[],active=0,entries=[],restore,rememberTop=0;
    const folded=new Map();
    function minimize(){
      if(restore)return;
@@ -2313,11 +2313,6 @@
        if(activeTab.offsetLeft+activeTab.offsetWidth>strip.scrollLeft+strip.clientWidth||activeTab.offsetLeft<strip.scrollLeft)
          strip.scrollLeft=activeTab.offsetLeft-(strip.clientWidth-activeTab.offsetWidth)/2;
      }
-     select.replaceChildren(new Option('К характеристике на сайте…',''));
-     const fields=entries[i]||[];
-     fields.forEach((x,k)=>select.add(new Option(x.name,String(k))));
-     select.hidden=!fields.length;
-     select.onchange=()=>{if(select.value!=='')jump(fields[+select.value].node);select.value=''};
    }
    function fold(group,closed){
      folded.set(group.key,closed);
@@ -2346,8 +2341,7 @@
        if(ms)active=panel.ptnIndex||0;
        else if(active>=groups.length)active=0;
        const line=make('div','ptn-line'),links=make('div','ptn-links');
-       select=make('select','ptn-select');select.setAttribute('aria-label','Перейти к характеристике');
-       bar.replaceChildren(line,links,select);
+       bar.replaceChildren(line,links);
        line.append(make('strong','',brand.toUpperCase()+'  /  СВЕРКА'));
        if(groups.length)line.append(btn('Свернуть все',()=>groups.forEach(x=>fold(x,true))),btn('Раскрыть все',()=>groups.forEach(x=>fold(x,false))));
        if(ms)line.append(btn(body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики',b=>{body.classList.toggle('ptn-hidden');b.textContent=body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики'}));
@@ -2395,4 +2389,4 @@
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "Miele", "id": "ms3", "accent": "#990019", "ink": "#670014", "light": true, "legacy": false, "version": "3.29.0", "file": "miele-store-spec-checker.user.js"});
+})({"brand": "Miele", "id": "ms3", "accent": "#990019", "ink": "#670014", "light": true, "legacy": false, "version": "3.29.1", "file": "miele-store-spec-checker.user.js"});

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Korting: сверка характеристик (korting-dealer ↔ korting.ru)
 // @namespace    korting-dealer.spec-checker
-// @version      1.5.0
-// @description  Сверка характеристик korting-dealer.ru с korting.ru. v1.5.0: исправлен разбор страницы сравнения — URL товаров вида /korting/кат/подкат/товар.html теперь распознаются. Навигация по моделям и характеристикам, сворачивание отчёта.
+// @version      1.5.1
+// @description  Сверка характеристик korting-dealer.ru с korting.ru. v1.5.1: исправлен разбор страницы сравнения — URL товаров вида /korting/кат/подкат/товар.html теперь распознаются. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @updateURL    https://lintervil.github.io/price-tools/scripts/korting-spec-checker.user.js
 // @downloadURL  https://lintervil.github.io/price-tools/scripts/korting-spec-checker.user.js
@@ -23,7 +23,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const SCRIPT_VERSION = '1.5.0';
+const SCRIPT_VERSION = '1.5.1';
 const OFFICIAL_ORIGIN = 'https://korting.ru';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const JOB_KEY = 'kd_job';
@@ -1436,11 +1436,11 @@ init();
 #kd-spec-panel[data-ptn] button.ptn-btn,#kd-spec-panel[data-ptn] button.ptn-link,#kd-spec-panel[data-ptn] button.ptn-fold,.ptn-restore,.ptn-pop-jump{box-sizing:border-box;cursor:pointer;appearance:none;font:600 12px/1.35 system-ui!important;text-transform:none!important;white-space:nowrap;letter-spacing:normal;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:7px 10px!important;border-radius:8px!important;color:var(--t)!important;background:transparent!important;border:1px solid #8896a664!important;height:auto!important;min-width:0}
 #kd-spec-panel[data-ptn] .ptn-links .ptn-btn{max-width:min(290px,70vw);overflow:hidden;text-overflow:ellipsis;display:block}
 #kd-spec-panel[data-ptn] .ptn-btn:hover,#kd-spec-panel[data-ptn] .ptn-btn[aria-current=true],#kd-spec-panel[data-ptn] button.ptn-link:hover,.ptn-restore,.ptn-pop-jump{background:#b32432!important;color:white!important;border-color:transparent!important}
-#kd-spec-panel[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:L#27262b!important}
+#kd-spec-panel[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:#b32432!important}
 #kd-spec-panel[data-ptn] button.ptn-fold{display:flex;width:100%;margin:12px 0 6px;justify-content:space-between;text-align:left;white-space:normal;background:var(--p)!important;border-left:4px solid #b32432!important;padding:12px!important;font-size:14px!important}
 #kd-spec-panel[data-ptn] .ptn-fold:after{content:'−';margin-left:8px;font-size:18px}
 #kd-spec-panel[data-ptn] .ptn-fold[aria-expanded=false]:after{content:'+'}
-#kd-spec-panel[data-ptn] .ptn-select,#kd-spec-panel[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
+#kd-spec-panel[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
 .ptn-restore{position:fixed;right:14px;bottom:16px;z-index:2147483647;pointer-events:auto;box-shadow:0 6px 24px #0004;padding:12px 18px!important}
 .ptn-pop-jump{margin:8px 0}
 #kd-spec-panel[data-ptn] table{overflow-wrap:anywhere}
@@ -1456,7 +1456,7 @@ init();
 
 #kd-spec-panel[data-ptn] .ptn-links{position:relative}
 #kd-spec-panel[data-ptn] .ptn-scroll{scroll-padding-top:8px}
-#kd-spec-panel[data-ptn] .ptn-select:focus-visible,#kd-spec-panel[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #b32432}
+#kd-spec-panel[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #b32432}
 #kd-spec-panel[data-ptn] .ptn-line .ptn-btn:last-child{margin-left:auto}
 #kd-spec-panel[data-ptn] .ptn-fold:hover{border-color:#b32432!important}
 #kd-spec-panel[data-ptn] .ptn-scroll[class*="ptn-scroll"] table{font-variant-numeric:tabular-nums}
@@ -1464,7 +1464,7 @@ init();
    (tv?scope:document.head).append(css);
    body.classList.add('ptn-scroll');
    const bar=make('div','ptn-bar');body.before(bar);
-   let groups=[],active=0,entries=[],restore,rememberTop=0,select;
+   let groups=[],active=0,entries=[],restore,rememberTop=0;
    const folded=new Map();
    function minimize(){
      if(restore)return;
@@ -1547,11 +1547,6 @@ init();
        if(activeTab.offsetLeft+activeTab.offsetWidth>strip.scrollLeft+strip.clientWidth||activeTab.offsetLeft<strip.scrollLeft)
          strip.scrollLeft=activeTab.offsetLeft-(strip.clientWidth-activeTab.offsetWidth)/2;
      }
-     select.replaceChildren(new Option('К характеристике на сайте…',''));
-     const fields=entries[i]||[];
-     fields.forEach((x,k)=>select.add(new Option(x.name,String(k))));
-     select.hidden=!fields.length;
-     select.onchange=()=>{if(select.value!=='')jump(fields[+select.value].node);select.value=''};
    }
    function fold(group,closed){
      folded.set(group.key,closed);
@@ -1580,8 +1575,7 @@ init();
        if(ms)active=panel.ptnIndex||0;
        else if(active>=groups.length)active=0;
        const line=make('div','ptn-line'),links=make('div','ptn-links');
-       select=make('select','ptn-select');select.setAttribute('aria-label','Перейти к характеристике');
-       bar.replaceChildren(line,links,select);
+       bar.replaceChildren(line,links);
        line.append(make('strong','',brand.toUpperCase()+'  /  СВЕРКА'));
        if(groups.length)line.append(btn('Свернуть все',()=>groups.forEach(x=>fold(x,true))),btn('Раскрыть все',()=>groups.forEach(x=>fold(x,false))));
        if(ms)line.append(btn(body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики',b=>{body.classList.toggle('ptn-hidden');b.textContent=body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики'}));
@@ -1629,4 +1623,4 @@ init();
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "Körting", "id": "kd", "accent": "#b32432", "ink": "#27262b", "light": true, "legacy": true, "version": "1.5.0", "file": "korting-spec-checker.user.js"});
+})({"brand": "Körting", "id": "kd", "accent": "#b32432", "ink": "#27262b", "light": true, "legacy": true, "version": "1.5.1", "file": "korting-spec-checker.user.js"});

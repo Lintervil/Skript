@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         ASKO: сверка характеристик (russia ↔ official)
 // @namespace    asko-russia.spec-checker
-// @version      2.10.0
-// @description  v2.10.0: Исправлены сопоставления мощности 400 Вт, верхней границы температуры, числа ящиков морозилки и выдвижного деревянного подноса. v2.9.6: Исправлены составные поля предупреждений/контейнеров, числовые параметры и характеристики вакууматора/подогревателя. v2.9.2: Добавлен прямой адрес карточки OCSM8478GG, если поиск ASKO не выдаёт модель. v2.9.1: Исправлено сопоставление освещения духовки: «2 галогенных» распознаётся как двойная галогенная подсветка. v2.9.0: ВОССТАНОВЛЕНО сопоставление программ духовки/стирки/сушки по спискам оф. (токены + точные алиасы), нейтральный статус «нет на оф, не нашёл» вместо красного, подсветка совпавшего пункта списка в попапе. Сохранены правки 2.8.0: пар/накипь/телескопы/освещение духовки. Навигация по моделям и характеристикам, сворачивание отчёта.
+// @version      2.10.1
+// @description  v2.10.1: Исправлены сопоставления мощности 400 Вт, верхней границы температуры, числа ящиков морозилки и выдвижного деревянного подноса. v2.9.6: Исправлены составные поля предупреждений/контейнеров, числовые параметры и характеристики вакууматора/подогревателя. v2.9.2: Добавлен прямой адрес карточки OCSM8478GG, если поиск ASKO не выдаёт модель. v2.9.1: Исправлено сопоставление освещения духовки: «2 галогенных» распознаётся как двойная галогенная подсветка. v2.9.0: ВОССТАНОВЛЕНО сопоставление программ духовки/стирки/сушки по спискам оф. (токены + точные алиасы), нейтральный статус «нет на оф, не нашёл» вместо красного, подсветка совпавшего пункта списка в попапе. Сохранены правки 2.8.0: пар/накипь/телескопы/освещение духовки. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://asko-russia.ru/*
 // @match        https://www.asko-russia.ru/*
@@ -20,7 +20,7 @@
 // ==/UserScript==
 (function () {
 'use strict';
-const SCRIPT_VERSION = '2.10.0';
+const SCRIPT_VERSION = '2.10.1';
 const OFFICIAL_ORIGIN = 'https://ru.asko.com';
 const GM_FETCH_TIMEOUT = 12000;
 const OVERALL_TIMEOUT = 45000;
@@ -1477,11 +1477,11 @@ init();
 #ak-panel[data-ptn] button.ptn-btn,#ak-panel[data-ptn] button.ptn-link,#ak-panel[data-ptn] button.ptn-fold,.ptn-restore,.ptn-pop-jump{box-sizing:border-box;cursor:pointer;appearance:none;font:600 12px/1.35 system-ui!important;text-transform:none!important;white-space:nowrap;letter-spacing:normal;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:7px 10px!important;border-radius:8px!important;color:var(--t)!important;background:transparent!important;border:1px solid #8896a664!important;height:auto!important;min-width:0}
 #ak-panel[data-ptn] .ptn-links .ptn-btn{max-width:min(290px,70vw);overflow:hidden;text-overflow:ellipsis;display:block}
 #ak-panel[data-ptn] .ptn-btn:hover,#ak-panel[data-ptn] .ptn-btn[aria-current=true],#ak-panel[data-ptn] button.ptn-link:hover,.ptn-restore,.ptn-pop-jump{background:#906431!important;color:white!important;border-color:transparent!important}
-#ak-panel[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:L#242629!important}
+#ak-panel[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:#d6e5f1!important}
 #ak-panel[data-ptn] button.ptn-fold{display:flex;width:100%;margin:12px 0 6px;justify-content:space-between;text-align:left;white-space:normal;background:var(--p)!important;border-left:4px solid #906431!important;padding:12px!important;font-size:14px!important}
 #ak-panel[data-ptn] .ptn-fold:after{content:'−';margin-left:8px;font-size:18px}
 #ak-panel[data-ptn] .ptn-fold[aria-expanded=false]:after{content:'+'}
-#ak-panel[data-ptn] .ptn-select,#ak-panel[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
+#ak-panel[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
 .ptn-restore{position:fixed;right:14px;bottom:16px;z-index:2147483647;pointer-events:auto;box-shadow:0 6px 24px #0004;padding:12px 18px!important}
 .ptn-pop-jump{margin:8px 0}
 #ak-panel[data-ptn] table{overflow-wrap:anywhere}
@@ -1497,7 +1497,7 @@ init();
 
 #ak-panel[data-ptn] .ptn-links{position:relative}
 #ak-panel[data-ptn] .ptn-scroll{scroll-padding-top:8px}
-#ak-panel[data-ptn] .ptn-select:focus-visible,#ak-panel[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #906431}
+#ak-panel[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #906431}
 #ak-panel[data-ptn] .ptn-line .ptn-btn:last-child{margin-left:auto}
 #ak-panel[data-ptn] .ptn-fold:hover{border-color:#906431!important}
 #ak-panel[data-ptn] .ptn-scroll[class*="ptn-scroll"] table{font-variant-numeric:tabular-nums}
@@ -1505,7 +1505,7 @@ init();
    (tv?scope:document.head).append(css);
    body.classList.add('ptn-scroll');
    const bar=make('div','ptn-bar');body.before(bar);
-   let groups=[],active=0,entries=[],restore,rememberTop=0,select;
+   let groups=[],active=0,entries=[],restore,rememberTop=0;
    const folded=new Map();
    function minimize(){
      if(restore)return;
@@ -1588,11 +1588,6 @@ init();
        if(activeTab.offsetLeft+activeTab.offsetWidth>strip.scrollLeft+strip.clientWidth||activeTab.offsetLeft<strip.scrollLeft)
          strip.scrollLeft=activeTab.offsetLeft-(strip.clientWidth-activeTab.offsetWidth)/2;
      }
-     select.replaceChildren(new Option('К характеристике на сайте…',''));
-     const fields=entries[i]||[];
-     fields.forEach((x,k)=>select.add(new Option(x.name,String(k))));
-     select.hidden=!fields.length;
-     select.onchange=()=>{if(select.value!=='')jump(fields[+select.value].node);select.value=''};
    }
    function fold(group,closed){
      folded.set(group.key,closed);
@@ -1621,8 +1616,7 @@ init();
        if(ms)active=panel.ptnIndex||0;
        else if(active>=groups.length)active=0;
        const line=make('div','ptn-line'),links=make('div','ptn-links');
-       select=make('select','ptn-select');select.setAttribute('aria-label','Перейти к характеристике');
-       bar.replaceChildren(line,links,select);
+       bar.replaceChildren(line,links);
        line.append(make('strong','',brand.toUpperCase()+'  /  СВЕРКА'));
        if(groups.length)line.append(btn('Свернуть все',()=>groups.forEach(x=>fold(x,true))),btn('Раскрыть все',()=>groups.forEach(x=>fold(x,false))));
        if(ms)line.append(btn(body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики',b=>{body.classList.toggle('ptn-hidden');b.textContent=body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики'}));
@@ -1670,4 +1664,4 @@ init();
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "ASKO", "id": "ak", "accent": "#906431", "ink": "#242629", "light": false, "legacy": false, "version": "2.10.0", "file": "asko-russia-spec-checker.user.js"});
+})({"brand": "ASKO", "id": "ak", "accent": "#906431", "ink": "#242629", "light": false, "legacy": false, "version": "2.10.1", "file": "asko-russia-spec-checker.user.js"});

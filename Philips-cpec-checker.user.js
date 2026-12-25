@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      4.2.0
+// @version      4.2.1
 // @description  Сверка телевизоров Philips, Samsung, LG и TCL: Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -43,7 +43,7 @@
        01. НАСТРОЙКИ
     ========================================================= */
 
-    const VERSION = '4.2.0';
+    const VERSION = '4.2.1';
 
     const bxAdmin = location.pathname === '/bitrix/admin/iblock_element_edit.php' &&
         new URLSearchParams(location.search).get('IBLOCK_ID') === '1110';
@@ -6059,11 +6059,11 @@
 #panel[data-ptn] button.ptn-btn,#panel[data-ptn] button.ptn-link,#panel[data-ptn] button.ptn-fold,.ptn-restore,.ptn-pop-jump{box-sizing:border-box;cursor:pointer;appearance:none;font:600 12px/1.35 system-ui!important;text-transform:none!important;white-space:nowrap;letter-spacing:normal;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:7px 10px!important;border-radius:8px!important;color:var(--t)!important;background:transparent!important;border:1px solid #8896a664!important;height:auto!important;min-width:0}
 #panel[data-ptn] .ptn-links .ptn-btn{max-width:min(290px,70vw);overflow:hidden;text-overflow:ellipsis;display:block}
 #panel[data-ptn] .ptn-btn:hover,#panel[data-ptn] .ptn-btn[aria-current=true],#panel[data-ptn] button.ptn-link:hover,.ptn-restore,.ptn-pop-jump{background:#0065b3!important;color:white!important;border-color:transparent!important}
-#panel[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:L#003658!important}
+#panel[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:#d6e5f1!important}
 #panel[data-ptn] button.ptn-fold{display:flex;width:100%;margin:12px 0 6px;justify-content:space-between;text-align:left;white-space:normal;background:var(--p)!important;border-left:4px solid #0065b3!important;padding:12px!important;font-size:14px!important}
 #panel[data-ptn] .ptn-fold:after{content:'−';margin-left:8px;font-size:18px}
 #panel[data-ptn] .ptn-fold[aria-expanded=false]:after{content:'+'}
-#panel[data-ptn] .ptn-select,#panel[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
+#panel[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
 .ptn-restore{position:fixed;right:14px;bottom:16px;z-index:2147483647;pointer-events:auto;box-shadow:0 6px 24px #0004;padding:12px 18px!important}
 .ptn-pop-jump{margin:8px 0}
 #panel[data-ptn] table{overflow-wrap:anywhere}
@@ -6079,7 +6079,7 @@
 
 #panel[data-ptn] .ptn-links{position:relative}
 #panel[data-ptn] .ptn-scroll{scroll-padding-top:8px}
-#panel[data-ptn] .ptn-select:focus-visible,#panel[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #0065b3}
+#panel[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #0065b3}
 #panel[data-ptn] .ptn-line .ptn-btn:last-child{margin-left:auto}
 #panel[data-ptn] .ptn-fold:hover{border-color:#0065b3!important}
 #panel[data-ptn] .ptn-scroll[class*="ptn-scroll"] table{font-variant-numeric:tabular-nums}
@@ -6087,7 +6087,7 @@
    (tv?scope:document.head).append(css);
    body.classList.add('ptn-scroll');
    const bar=make('div','ptn-bar');body.before(bar);
-   let groups=[],active=0,entries=[],restore,rememberTop=0,select;
+   let groups=[],active=0,entries=[],restore,rememberTop=0;
    const folded=new Map();
    function minimize(){
      if(restore)return;
@@ -6170,11 +6170,6 @@
        if(activeTab.offsetLeft+activeTab.offsetWidth>strip.scrollLeft+strip.clientWidth||activeTab.offsetLeft<strip.scrollLeft)
          strip.scrollLeft=activeTab.offsetLeft-(strip.clientWidth-activeTab.offsetWidth)/2;
      }
-     select.replaceChildren(new Option('К характеристике на сайте…',''));
-     const fields=entries[i]||[];
-     fields.forEach((x,k)=>select.add(new Option(x.name,String(k))));
-     select.hidden=!fields.length;
-     select.onchange=()=>{if(select.value!=='')jump(fields[+select.value].node);select.value=''};
    }
    function fold(group,closed){
      folded.set(group.key,closed);
@@ -6203,8 +6198,7 @@
        if(ms)active=panel.ptnIndex||0;
        else if(active>=groups.length)active=0;
        const line=make('div','ptn-line'),links=make('div','ptn-links');
-       select=make('select','ptn-select');select.setAttribute('aria-label','Перейти к характеристике');
-       bar.replaceChildren(line,links,select);
+       bar.replaceChildren(line,links);
        line.append(make('strong','',brand.toUpperCase()+'  /  СВЕРКА'));
        if(groups.length)line.append(btn('Свернуть все',()=>groups.forEach(x=>fold(x,true))),btn('Раскрыть все',()=>groups.forEach(x=>fold(x,false))));
        if(ms)line.append(btn(body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики',b=>{body.classList.toggle('ptn-hidden');b.textContent=body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики'}));
@@ -6252,4 +6246,4 @@
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "Philips-TV", "id": "tv", "accent": "#0065b3", "ink": "#003658", "light": false, "legacy": false, "version": "4.2.0", "file": "Philips-cpec-checker.user.js"});
+})({"brand": "Philips-TV", "id": "tv", "accent": "#0065b3", "ink": "#003658", "light": false, "legacy": false, "version": "4.2.1", "file": "Philips-cpec-checker.user.js"});

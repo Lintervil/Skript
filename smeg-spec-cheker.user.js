@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smeg: сверка характеристик (sm-rus ↔ smeg.com/ru + smeg-store)
 // @namespace    sm.rus.spec-checker
-// @version      1.3.0
+// @version      1.3.1
 // @description  Сверяет характеристики sm-rus.ru с официальными smeg.com/ru и smeg-store.ru. Подсветка расхождений на странице, попап с вердиктом, чипы «где найдено», CSV-отчёт, поддержка /compare/ и комплектов. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://sm-rus.ru/*
@@ -20,7 +20,7 @@
 (function () {
 'use strict';
 
-const VER = '1.3.0';
+const VER = '1.3.1';
 const FETCH_MS = 22000, OVERALL_MS = 60000, CACHE_TTL = 24 * 3600 * 1000;
 
 const SOURCES = [
@@ -1058,33 +1058,33 @@ init();
  function mount(panel,body,scope){
    panel.dataset.ptn=id;
    const toggle=scope.querySelector('#'+prefix+'toggle');
-   const css=make('style','ptn-style',`#sg-panel[data-ptn],.ptn-restore{--a:#b72232;--t:#f5f7fa;--p:#202830}
-#sg-panel[data-ptn]{box-sizing:border-box!important;overflow:hidden!important;border-radius:17px!important;border:1px solid #82909c55!important;box-shadow:0 18px 62px #0005!important;flex-direction:column!important;font-family:system-ui,Arial,sans-serif!important;max-height:min(86dvh,900px)!important;width:min(790px,calc(100vw - 24px))!important;right:12px!important;}
+   const css=make('style','ptn-style',`#sg-panel[data-ptn],.ptn-restore{--a:#b72232;--t:#f6ece6;--p:#241c1a}
+#sg-panel[data-ptn]{box-sizing:border-box!important;overflow:hidden!important;border-radius:17px!important;border:1px solid #4a3733!important;box-shadow:0 18px 62px #0005!important;flex-direction:column!important;font-family:system-ui,Arial,sans-serif!important;max-height:min(86dvh,900px)!important;width:min(790px,calc(100vw - 24px))!important;right:12px!important;}
 #sg-panel[data-ptn].open,#sg-panel[data-ptn]#gcv-panel:not(.gcv-collapsed){display:flex!important}
 #sg-panel[data-ptn].gcv-collapsed{width:auto!important;max-width:96vw!important}
 #sg-panel[data-ptn].gcv-collapsed .ptn-bar,#sg-panel[data-ptn].ptn-down,#sg-panel[data-ptn] .ptn-hidden,#sg-panel[data-ptn] .ptn-bar [hidden]{display:none!important}
-#sg-panel[data-ptn]>:first-child{flex:none!important;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#261e20!important;border-bottom:3px solid #b72232!important;padding:13px 15px!important;color:white!important}
+#sg-panel[data-ptn]>:first-child{flex:none!important;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#2a1f1d!important;border-bottom:3px solid #b72232!important;padding:13px 15px!important;color:white!important}
 #sg-panel[data-ptn]>:first-child :is(b,.logo,.gcv-title,strong,#ms3-summary-counts){color:white!important}
 #sg-panel[data-ptn]>:first-child .logo,#sg-panel[data-ptn] :is(.gcv-run,#kb-run,#kd-run,.omk-run,#run){background:#b72232!important;color:white!important;border:none!important;border-radius:9px!important}
 #sg-panel[data-ptn] .ptn-scroll{min-height:0;overflow:auto!important;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#b72232 transparent;overflow-wrap:anywhere}
-#sg-panel[data-ptn] .ptn-bar{display:flex;flex-direction:column;flex:none;gap:8px;background:var(--p);padding:10px 12px;color:var(--t);border-bottom:1px solid #8797a538}
+#sg-panel[data-ptn] .ptn-bar{display:flex;flex-direction:column;flex:none;gap:8px;background:var(--p);padding:10px 12px;color:var(--t);border-bottom:1px solid #3a2b28}
 #sg-panel[data-ptn] .ptn-line,#sg-panel[data-ptn] .ptn-links{display:flex;gap:6px;align-items:center;min-width:0;overflow-x:auto;scrollbar-width:thin}
 #sg-panel[data-ptn] .ptn-line{flex-wrap:wrap}
 #sg-panel[data-ptn] .ptn-line strong{margin-right:auto;letter-spacing:.07em;font:700 11px system-ui;color:inherit}
-#sg-panel[data-ptn] button.ptn-btn,#sg-panel[data-ptn] button.ptn-link,#sg-panel[data-ptn] button.ptn-fold,.ptn-restore,.ptn-pop-jump{box-sizing:border-box;cursor:pointer;appearance:none;font:600 12px/1.35 system-ui!important;text-transform:none!important;white-space:nowrap;letter-spacing:normal;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:7px 10px!important;border-radius:8px!important;color:var(--t)!important;background:transparent!important;border:1px solid #8896a664!important;height:auto!important;min-width:0}
+#sg-panel[data-ptn] button.ptn-btn,#sg-panel[data-ptn] button.ptn-link,#sg-panel[data-ptn] button.ptn-fold,.ptn-restore,.ptn-pop-jump{box-sizing:border-box;cursor:pointer;appearance:none;font:600 12px/1.35 system-ui!important;text-transform:none!important;white-space:nowrap;letter-spacing:normal;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:7px 10px!important;border-radius:8px!important;color:var(--t)!important;background:transparent!important;border:1px solid #5c4640!important;height:auto!important;min-width:0}
 #sg-panel[data-ptn] .ptn-links .ptn-btn{max-width:min(290px,70vw);overflow:hidden;text-overflow:ellipsis;display:block}
 #sg-panel[data-ptn] .ptn-btn:hover,#sg-panel[data-ptn] .ptn-btn[aria-current=true],#sg-panel[data-ptn] button.ptn-link:hover,.ptn-restore,.ptn-pop-jump{background:#b72232!important;color:white!important;border-color:transparent!important}
-#sg-panel[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:L#261e20!important}
+#sg-panel[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:#f0d7c7!important}
 #sg-panel[data-ptn] button.ptn-fold{display:flex;width:100%;margin:12px 0 6px;justify-content:space-between;text-align:left;white-space:normal;background:var(--p)!important;border-left:4px solid #b72232!important;padding:12px!important;font-size:14px!important}
 #sg-panel[data-ptn] .ptn-fold:after{content:'−';margin-left:8px;font-size:18px}
 #sg-panel[data-ptn] .ptn-fold[aria-expanded=false]:after{content:'+'}
-#sg-panel[data-ptn] .ptn-select,#sg-panel[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
+#sg-panel[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #57413c!important;padding:4px 8px;border-radius:7px}
 .ptn-restore{position:fixed;right:14px;bottom:16px;z-index:2147483647;pointer-events:auto;box-shadow:0 6px 24px #0004;padding:12px 18px!important}
 .ptn-pop-jump{margin:8px 0}
 #sg-panel[data-ptn] table{overflow-wrap:anywhere}
 #sg-panel[data-ptn] .gcv-list{max-height:none!important}
-#sg-panel[data-ptn] .ptn-gcell{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px;border-bottom:1px solid #cad4df}
-#sg-panel[data-ptn] .ptn-gcell small{display:block;color:#546476}
+#sg-panel[data-ptn] .ptn-gcell{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px;border-bottom:1px solid #4a3733}
+#sg-panel[data-ptn] .ptn-gcell small{display:block;color:#b39a92}
 @media(max-width:600px),(max-height:520px){#sg-panel[data-ptn] .ptn-line strong{display:none}#sg-panel[data-ptn] .ptn-line{flex-wrap:nowrap}#sg-panel[data-ptn] .ptn-bar{gap:4px;padding:6px}#sg-panel[data-ptn] .ptn-fold{font-size:12px!important}#sg-panel[data-ptn] .ptn-scroll{padding:7px!important}#sg-panel[data-ptn]>:first-child{padding:7px!important;max-height:22dvh;overflow:auto}#sg-panel[data-ptn] .ptn-scroll table{min-width:480px}}
 
 #sg-panel[data-ptn] .ptn-model-select{display:none}
@@ -1094,7 +1094,7 @@ init();
 
 #sg-panel[data-ptn] .ptn-links{position:relative}
 #sg-panel[data-ptn] .ptn-scroll{scroll-padding-top:8px}
-#sg-panel[data-ptn] .ptn-select:focus-visible,#sg-panel[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #b72232}
+#sg-panel[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #b72232}
 #sg-panel[data-ptn] .ptn-line .ptn-btn:last-child{margin-left:auto}
 #sg-panel[data-ptn] .ptn-fold:hover{border-color:#b72232!important}
 #sg-panel[data-ptn] .ptn-scroll[class*="ptn-scroll"] table{font-variant-numeric:tabular-nums}
@@ -1102,7 +1102,7 @@ init();
    (tv?scope:document.head).append(css);
    body.classList.add('ptn-scroll');
    const bar=make('div','ptn-bar');body.before(bar);
-   let groups=[],active=0,entries=[],restore,rememberTop=0,select;
+   let groups=[],active=0,entries=[],restore,rememberTop=0;
    const folded=new Map();
    function minimize(){
      if(restore)return;
@@ -1185,11 +1185,6 @@ init();
        if(activeTab.offsetLeft+activeTab.offsetWidth>strip.scrollLeft+strip.clientWidth||activeTab.offsetLeft<strip.scrollLeft)
          strip.scrollLeft=activeTab.offsetLeft-(strip.clientWidth-activeTab.offsetWidth)/2;
      }
-     select.replaceChildren(new Option('К характеристике на сайте…',''));
-     const fields=entries[i]||[];
-     fields.forEach((x,k)=>select.add(new Option(x.name,String(k))));
-     select.hidden=!fields.length;
-     select.onchange=()=>{if(select.value!=='')jump(fields[+select.value].node);select.value=''};
    }
    function fold(group,closed){
      folded.set(group.key,closed);
@@ -1218,8 +1213,7 @@ init();
        if(ms)active=panel.ptnIndex||0;
        else if(active>=groups.length)active=0;
        const line=make('div','ptn-line'),links=make('div','ptn-links');
-       select=make('select','ptn-select');select.setAttribute('aria-label','Перейти к характеристике');
-       bar.replaceChildren(line,links,select);
+       bar.replaceChildren(line,links);
        line.append(make('strong','',brand.toUpperCase()+'  /  СВЕРКА'));
        if(groups.length)line.append(btn('Свернуть все',()=>groups.forEach(x=>fold(x,true))),btn('Раскрыть все',()=>groups.forEach(x=>fold(x,false))));
        if(ms)line.append(btn(body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики',b=>{body.classList.toggle('ptn-hidden');b.textContent=body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики'}));
@@ -1267,4 +1261,4 @@ init();
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#261e20", "light": false, "legacy": false, "version": "1.3.0", "file": "smeg-spec-cheker.user.js"});
+})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.3.1", "file": "smeg-spec-cheker.user.js"});

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Siemens: сверка характеристик (siemens-centre ↔ BSH)
 // @namespace    siemens.centre.spec-checker
-// @version      1.4.0
+// @version      1.4.1
 // @description  Сверка siemens-centre.ru с siemens-home.bsh-group.com: все локали (где найдено / где нет), переключение источника, перевод оф. значений, вердикт «почему», подсветка каждой ячейки, CSV. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://siemens-centre.ru/*
@@ -19,7 +19,7 @@
 (function () {
 'use strict';
 
-const VER = '1.4.0';
+const VER = '1.4.1';
 const OFF = 'https://www.siemens-home.bsh-group.com';
 const FETCH_MS = 22000, OVERALL_MS = 180000, CACHE_TTL = 24 * 3600 * 1000, BATCH = 4;
 
@@ -1644,11 +1644,11 @@ init();
 #sc-panel[data-ptn] button.ptn-btn,#sc-panel[data-ptn] button.ptn-link,#sc-panel[data-ptn] button.ptn-fold,.ptn-restore,.ptn-pop-jump{box-sizing:border-box;cursor:pointer;appearance:none;font:600 12px/1.35 system-ui!important;text-transform:none!important;white-space:nowrap;letter-spacing:normal;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:7px 10px!important;border-radius:8px!important;color:var(--t)!important;background:transparent!important;border:1px solid #8896a664!important;height:auto!important;min-width:0}
 #sc-panel[data-ptn] .ptn-links .ptn-btn{max-width:min(290px,70vw);overflow:hidden;text-overflow:ellipsis;display:block}
 #sc-panel[data-ptn] .ptn-btn:hover,#sc-panel[data-ptn] .ptn-btn[aria-current=true],#sc-panel[data-ptn] button.ptn-link:hover,.ptn-restore,.ptn-pop-jump{background:#007c86!important;color:white!important;border-color:transparent!important}
-#sc-panel[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:L#003c48!important}
+#sc-panel[data-ptn] button.ptn-link{display:flex;margin-top:6px;gap:4px;padding:4px 7px!important;font-size:11px!important;color:#d6e5f1!important}
 #sc-panel[data-ptn] button.ptn-fold{display:flex;width:100%;margin:12px 0 6px;justify-content:space-between;text-align:left;white-space:normal;background:var(--p)!important;border-left:4px solid #007c86!important;padding:12px!important;font-size:14px!important}
 #sc-panel[data-ptn] .ptn-fold:after{content:'−';margin-left:8px;font-size:18px}
 #sc-panel[data-ptn] .ptn-fold[aria-expanded=false]:after{content:'+'}
-#sc-panel[data-ptn] .ptn-select,#sc-panel[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
+#sc-panel[data-ptn] .ptn-model-select{font:500 12px system-ui!important;max-width:100%;width:100%;height:32px!important;box-sizing:border-box;color:var(--t)!important;background:var(--p)!important;border:1px solid #8797a55c!important;padding:4px 8px;border-radius:7px}
 .ptn-restore{position:fixed;right:14px;bottom:16px;z-index:2147483647;pointer-events:auto;box-shadow:0 6px 24px #0004;padding:12px 18px!important}
 .ptn-pop-jump{margin:8px 0}
 #sc-panel[data-ptn] table{overflow-wrap:anywhere}
@@ -1664,7 +1664,7 @@ init();
 
 #sc-panel[data-ptn] .ptn-links{position:relative}
 #sc-panel[data-ptn] .ptn-scroll{scroll-padding-top:8px}
-#sc-panel[data-ptn] .ptn-select:focus-visible,#sc-panel[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #007c86}
+#sc-panel[data-ptn] .ptn-model-select:focus-visible{outline:2px solid #007c86}
 #sc-panel[data-ptn] .ptn-line .ptn-btn:last-child{margin-left:auto}
 #sc-panel[data-ptn] .ptn-fold:hover{border-color:#007c86!important}
 #sc-panel[data-ptn] .ptn-scroll[class*="ptn-scroll"] table{font-variant-numeric:tabular-nums}
@@ -1672,7 +1672,7 @@ init();
    (tv?scope:document.head).append(css);
    body.classList.add('ptn-scroll');
    const bar=make('div','ptn-bar');body.before(bar);
-   let groups=[],active=0,entries=[],restore,rememberTop=0,select;
+   let groups=[],active=0,entries=[],restore,rememberTop=0;
    const folded=new Map();
    function minimize(){
      if(restore)return;
@@ -1755,11 +1755,6 @@ init();
        if(activeTab.offsetLeft+activeTab.offsetWidth>strip.scrollLeft+strip.clientWidth||activeTab.offsetLeft<strip.scrollLeft)
          strip.scrollLeft=activeTab.offsetLeft-(strip.clientWidth-activeTab.offsetWidth)/2;
      }
-     select.replaceChildren(new Option('К характеристике на сайте…',''));
-     const fields=entries[i]||[];
-     fields.forEach((x,k)=>select.add(new Option(x.name,String(k))));
-     select.hidden=!fields.length;
-     select.onchange=()=>{if(select.value!=='')jump(fields[+select.value].node);select.value=''};
    }
    function fold(group,closed){
      folded.set(group.key,closed);
@@ -1788,8 +1783,7 @@ init();
        if(ms)active=panel.ptnIndex||0;
        else if(active>=groups.length)active=0;
        const line=make('div','ptn-line'),links=make('div','ptn-links');
-       select=make('select','ptn-select');select.setAttribute('aria-label','Перейти к характеристике');
-       bar.replaceChildren(line,links,select);
+       bar.replaceChildren(line,links);
        line.append(make('strong','',brand.toUpperCase()+'  /  СВЕРКА'));
        if(groups.length)line.append(btn('Свернуть все',()=>groups.forEach(x=>fold(x,true))),btn('Раскрыть все',()=>groups.forEach(x=>fold(x,false))));
        if(ms)line.append(btn(body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики',b=>{body.classList.toggle('ptn-hidden');b.textContent=body.classList.contains('ptn-hidden')?'Раскрыть':'Скрыть характеристики'}));
@@ -1837,4 +1831,4 @@ init();
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "Siemens", "id": "sc", "accent": "#007c86", "ink": "#003c48", "light": false, "legacy": false, "version": "1.4.0", "file": "siemens-spec-checker.user.js"});
+})({"brand": "Siemens", "id": "sc", "accent": "#007c86", "ink": "#003c48", "light": false, "legacy": false, "version": "1.4.1", "file": "siemens-spec-checker.user.js"});
