@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smeg: сверка характеристик (sm-rus ↔ smeg.com/ru + smeg-store)
 // @namespace    sm.rus.spec-checker
-// @version      1.4.4
+// @version      1.4.5
 // @description  Сверяет характеристики sm-rus.ru с официальными smeg.com/ru и smeg-store.ru. Подсветка расхождений на странице, попап с вердиктом, чипы «где найдено», CSV-отчёт, поддержка /compare/ и комплектов. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://sm-rus.ru/*
@@ -20,7 +20,7 @@
 (function () {
 'use strict';
 
-const VER = '1.4.4';
+const VER = '1.4.5';
 const FETCH_MS = 22000, OVERALL_MS = 60000, CACHE_TTL = 24 * 3600 * 1000;
 
 const SOURCES = [
@@ -979,6 +979,43 @@ function matchOne(name,value,rec,used) {
     }
   }
   if(dish){
+    if(key==='дополнительные параметры'){
+      // В списке дополнительных параметров указывается само наличие функции,
+      // а полный/одинарный AquaStop проверяется отдельно в поле уровня защиты.
+      const fields=new Set(),shown=[],missing=[],denied=[],conflicts=[];
+      const inputs=[...new Set(splitFeatures(value))];
+      const featureName=x=>normFeature(x).replace(/a[c]?qua\s*stop/g,'aquastop');
+      const noValue=x=>isNo(x)||/^(?:нет(?:\s|$)|no(?:\s|$)|none(?:\s|$)|отсутствует(?:\s|$)|не предусмотрен[а-я]*(?:\s|$)|без защиты(?:\s|$)|0$)/i.test(clean(x));
+      const unknown=x=>/^(?:[-–—]+|n\/a|не указано|нет данных|нет информации|неизвестно|не уточнено)?$/i.test(clean(x));
+      for(const item of inputs){
+        const n=featureName(item);
+        const leakage=/^(?:система\s+)?(?:защита от протечек(?:\s*\(aquastop\))?|aquastop)$/.test(n);
+        const aliases=leakage?['система защиты от протечек','защита от протечек','защита от протечек (aquastop)','полная защита от протечек','полная защита от протечек (aquastop)','система aquastop','aquastop']:[n];
+        const candidates=keys.filter(k=>aliases.includes(featureName(baseKey(k))));
+        const described=candidates.filter(k=>!unknown(val(k)));
+        const negative=described.filter(k=>noValue(val(k)));
+        const positive=described.filter(k=>!noValue(val(k))&&(leakage||isYes(val(k))));
+        if(positive.length||negative.length){
+          [...positive,...negative].forEach(k=>fields.add(k));
+          shown.push([...positive,...negative].map(k=>clean(k.split(' — ')[0])+' — '+val(k)).join(', '));
+          if(positive.length&&negative.length)conflicts.push(item);
+          else if(negative.length)denied.push(item);
+        }else{
+          candidates.forEach(k=>fields.add(k));
+          if(candidates.length)shown.push(candidates.map(k=>clean(k.split(' — ')[0])+' — '+val(k)).join(', '));
+          missing.push(item);
+        }
+      }
+      if(!fields.size)return null;
+      const explanation=[
+        'Подтверждено '+(inputs.length-missing.length-denied.length-conflicts.length)+' из '+inputs.length,
+        denied.length?'Указано отсутствие: '+denied.join(', '):'',
+        conflicts.length?'Противоречивые данные: '+conflicts.join(', '):'',
+        missing.length?'Не подтверждено: '+missing.join(', '):''
+      ].filter(Boolean).join('. ');
+      const status=denied.length?'diff':missing.length||conflicts.length?'partial':'ok';
+      return row([...fields],shown.join('; '),{...result(status,explanation),...(denied.length||conflicts.length?{}:{unverified:missing}),...(missing.length===inputs.length?{unconfirmed:true}:{})});
+    }
     if(key==='тип'&&/встраиваем/.test(local)){
       const k=find('установка','тип установки');if(k&&/встраиваем|интегрирован/i.test(val(k)))return row([k],val(k),result('ok'));
     }
@@ -2099,4 +2136,4 @@ init();
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.4", "file": "smeg-spec-cheker.user.js"});
+})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.5", "file": "smeg-spec-cheker.user.js"});
