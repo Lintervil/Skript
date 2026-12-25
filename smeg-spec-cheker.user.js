@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smeg: сверка характеристик (sm-rus ↔ smeg.com/ru + smeg-store)
 // @namespace    sm.rus.spec-checker
-// @version      1.4.1
+// @version      1.4.2
 // @description  Сверяет характеристики sm-rus.ru с официальными smeg.com/ru и smeg-store.ru. Подсветка расхождений на странице, попап с вердиктом, чипы «где найдено», CSV-отчёт, поддержка /compare/ и комплектов. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://sm-rus.ru/*
@@ -20,7 +20,7 @@
 (function () {
 'use strict';
 
-const VER = '1.4.1';
+const VER = '1.4.2';
 const FETCH_MS = 22000, OVERALL_MS = 60000, CACHE_TTL = 24 * 3600 * 1000;
 
 const SOURCES = [
@@ -478,6 +478,180 @@ function matchOne(name,value,rec,used) {
   const cat=normName(val(find('семейство продуктов'))+' '+rec.title);
   const fridge=/холодильник|refrigerator/.test(cat)||!!find('сумма объемов морозильников','тип компрессора','тип охлаждения');
   const dish=/посудомоеч|dishwasher/.test(cat)||!!find('температура мойки','количество комплектов посуды','загрузка, комплектов');
+  // Варочные центры: различаем источник нагрева, тип поверхности и тип духовки.
+  // В таблице SMEG две строки с одним названием "Тип варочной панели":
+  // технология (индукция/газ) и источник энергии (электричество/газ).
+  const baseKey=k=>fieldKey(k.split(' — ')[0]);
+  const allFields=(...labels)=>keys.filter(k=>labels.map(fieldKey).includes(baseKey(k)));
+  const cooker=/варочн.*центр|cooker|range cooker/.test(cat)||!!find('конфигурация плиты','количество духовок','тип основной духовки');
+  const oven=cooker||/духов|oven/.test(cat);
+  const scope=k=>normName(k+' '+(rec.sections?.[k]||''));
+  const secondaryOven=k=>/втор(?:ая|ой|ую)|2[- ]?я|2[- ]?й|дополнительн.*духов|треть.*духов/.test(scope(k));
+  const mainOven=k=>/основн.*духов|главн.*духов|1[- ]?я духов|первая духов/.test(scope(k));
+  const ovenField=(...labels)=>{
+    const fields=allFields(...labels).filter(k=>!secondaryOven(k)&&!/варочн.*панел|морозильн|холодильн/i.test(rec.sections?.[k]||''));
+    const main=fields.filter(mainOven);
+    const pick=main.length?main:fields;
+    // Если есть дубли в одной духовке с разными значениями, не берём первый вслепую.
+    if(!pick.length||new Set(pick.map(k=>normName(val(k)))).size>1)return null;
+    return pick[0];
+  };
+  if(cooker){
+    const typeOf=x=>{
+      x=normName(x);
+      if(/комбинир|mixed|dual fuel|газ.*электр|электр.*газ/.test(x))return 'mixed';
+      if(/индукц|induction/.test(x))return 'induction';
+      if(/стеклокерами|ceramic/.test(x))return 'ceramic';
+      if(/газ|gas/.test(x))return 'gas';
+      if(/электр|electric/.test(x))return 'electric';
+      return '';
+    };
+    const typeText={mixed:'Комбинированный',induction:'Индукционная',ceramic:'Стеклокерамическая',gas:'Газовый',electric:'Электрический'};
+    const configs=allFields('конфигурация плиты','конфигурация варочного центра','тип плиты');
+    const config=configs.find(k=>['electric','gas','mixed'].includes(typeOf(val(k))));
+    const hobFields=allFields('тип варочной панели','тип панели','тип варочной поверхности','источник питания варочной панели');
+    const hobTech=hobFields.filter(k=>['induction','ceramic','gas','mixed'].includes(typeOf(val(k))));
+    const hobTypes=[...new Set(hobTech.map(k=>typeOf(val(k))))];
+    const hobEnergy=hobTypes.length===1?({induction:'electric',ceramic:'electric',gas:'gas',mixed:'mixed'}[hobTypes[0]]):
+      hobFields.some(k=>typeOf(val(k))==='electric')?'electric':'';
+    const explicitOven=ovenField('тип духового шкафа','тип прибора духовки','источник питания духовки','тип основной духовки','тип духовки');
+    let ovenEnergy=explicitOven&&['gas','electric'].includes(typeOf(val(explicitOven)))?typeOf(val(explicitOven)):'';
+    const source=allFields('источник питания').find(k=>['electric','gas','mixed'].includes(typeOf(val(k))));
+    const conf=config?typeOf(val(config)):'';
+    const chamberHeat=['мощность нижнего нагревательного элемента','мощность кольцевого нагревательного элемента','мощность верхнего нагревательного элемента'].map(n=>ovenField(n)).find(k=>k&&num1(val(k))>0);
+    if(!ovenEnergy){
+      if(conf==='electric'||conf==='gas')ovenEnergy=conf;
+      else if(conf==='mixed'&&hobEnergy==='gas')ovenEnergy='electric';
+      else if(conf==='mixed'&&hobEnergy==='electric')ovenEnergy='gas';
+      else if(chamberHeat&&num1(val(chamberHeat))>0&&explicitOven&&!/газ/i.test(val(explicitOven)))ovenEnergy='electric';
+      else if(source&&typeOf(val(source))==='electric'&&hobEnergy==='electric'&&explicitOven&&!/газ/i.test(val(explicitOven)))ovenEnergy='electric';
+    }
+    const show=(fields,display,ok,explain)=>row([...new Set(fields.filter(Boolean))],display,equal(ok,explain));
+    if(key==='вид'&&['electric','gas','mixed'].includes(typeOf(local))){
+      const combined=conf||(hobEnergy&&ovenEnergy?(hobEnergy===ovenEnergy?hobEnergy:'mixed'):'');
+      if(!combined)return null;
+      return show(config?[config]:[...hobFields,source,explicitOven,chamberHeat],typeText[combined],typeOf(local)===combined,'Конфигурация варочного центра');
+    }
+    if(key==='тип панели'||key==='тип варочной панели'){
+      const want=typeOf(local);
+      if(want==='electric'&&hobEnergy)return show(hobFields,typeText[hobEnergy],hobEnergy==='electric','Источник нагрева варочной панели');
+      if(want&&hobTypes.length===1)return show(hobTech,typeText[hobTypes[0]],want===hobTypes[0],'Технология варочной панели');
+      if(want&&hobTypes.length>1)return row(hobTech,hobTech.map(k=>val(k)).join('; '),result('partial','Указано несколько технологий панели'));
+      return null;
+    }
+    if(key==='тип духового шкафа'&&['electric','gas'].includes(typeOf(local))){
+      if(!ovenEnergy)return null;
+      const fields=[explicitOven,...(config?[config]:[...hobFields,source,chamberHeat])];
+      return show(fields,typeText[ovenEnergy],typeOf(local)===ovenEnergy,'Источник нагрева духовки; не тип варочной панели');
+    }
+  }
+  if(key==='переключатели'){
+    // Каждый заявленный вид управления проверяем отдельно. Стиль ручек
+    // ("Классика") сам по себе не тип, но название поля "Поворотные переключатели" — доказательство.
+    const controlType=x=>{
+      x=normName(x);const types=[];
+      if(/поворот|rotary|knob/.test(x))types.push('Поворотные');
+      if(/сенсор|touch/.test(x))types.push('Сенсорные');
+      if(/кнопочн|механическ.*кнопк|^кнопки$|push.button/.test(x))types.push('Кнопочные');
+      return types;
+    };
+    const expected=[...new Set(splitFeatures(value).flatMap(controlType))];
+    if(expected.length){
+      const fields=allFields('переключатели','поворотные переключатели','сенсорные переключатели','тип управления','управление','элементы управления','тип переключателей','дисплей','тип дисплея');
+      const evidence=new Map(),denied=new Map();
+      for(const k of fields){
+        if(!clean(val(k)))continue;
+        if(isNo(val(k))||clean(val(k))==='0'){
+          for(const t of controlType(k))denied.set(t,k);
+          continue;
+        }
+        const got=controlType(k+' '+val(k));
+        for(const t of got){
+          if(!evidence.has(t))evidence.set(t,[]);
+          evidence.get(t).push(k);
+        }
+      }
+      const digi=iconFor(['DISPLAY_NAME_DIGISCREEN'],['DigiScreen']);
+      if(digi)for(const t of ['Поворотные','Сенсорные']){
+        if(!evidence.has(t))evidence.set(t,[]);
+        evidence.get(t).push('Пиктограмма: DigiScreen');
+      }
+      const verified=expected.filter(x=>evidence.has(x)),missing=expected.filter(x=>!evidence.has(x));
+      const negative=expected.filter(x=>denied.has(x));
+      if(!verified.length&&!negative.length)return null;
+      const matchedFields=[...new Set([...verified.flatMap(t=>evidence.get(t)),...negative.map(t=>denied.get(t))])];
+      if(negative.length)return row(matchedFields,[...verified,...negative.map(t=>t+' — Нет')].join('; '),result(negative.some(t=>verified.includes(t))?'partial':'diff','Явно указано отсутствие: '+negative.join(', ')));
+      return row(matchedFields,verified.join('; '),{...result(missing.length?'partial':'ok',missing.length?'Не подтверждено: '+missing.join(', '):'Подтверждён каждый вид переключателей'),unverified:missing});
+    }
+  }
+  if(oven){
+    if(['объем духового шкафа','объем духовки','объем камеры','полезный объем духовки'].includes(key)){
+      const k=ovenField('полезный объем','полезный объем духовки','полезный объем духового шкафа','объем духовки','объем камеры');
+      if(k)return directNumeric(k,'л');
+      return null;
+    }
+    if(key==='внутреннее стекло дверцы'||key==='внутреннее стекло'){
+      const claims=[];
+      if(/съемн/.test(local))claims.push(['Съемное',ovenField('внутренние стекла дверцы съемные','внутреннее стекло дверцы съемное')]);
+      if(/сплошн/.test(local))claims.push(['Сплошное',ovenField('внутреннее стекло дверцы сплошное','внутренние стекла дверцы сплошные')]);
+      if(claims.length){
+        const hits=claims.filter(([,k])=>k),missing=claims.filter(([,k])=>!k||!isYes(val(k))).map(([n])=>n);
+        if(hits.length){
+          const negative=hits.some(([,k])=>isNo(val(k)));
+          return row(hits.map(([,k])=>k),hits.map(([n,k])=>n+' — '+val(k)).join('; '),{...result(negative?'diff':missing.length?'partial':'ok',missing.length?'Не подтверждено: '+missing.join(', '):''),unverified:missing});
+        }
+      }
+    }
+    if(key==='остекление дверцы'||key==='количество стекол дверцы'){
+      const k=ovenField('количество стекол дверцы','количество стекол в дверце','число стекол дверцы');
+      if(k){
+        const n=num1(value)??(/двойн/.test(local)?2:/тройн/.test(local)?3:/четверн/.test(local)?4:null);
+        if(n!==null)return row([k],val(k),equal(n===num1(val(k)),'Количество стекол'));
+      }
+      return null;
+    }
+    if(key==='внутреннее освещение'){
+      const count=ovenField('количество ламп подсветки','количество ламп','число ламп подсветки');
+      const kind=ovenField('тип подсветки','тип ламп подсветки','тип лампы','тип внутреннего освещения');
+      const tech=x=>{x=normName(x);return /галоген/.test(x)?'Галогенная':/светодиод|(?:^|[^a-z])led(?:[^a-z]|$)/.test(x)?'LED':/накаливан/.test(x)?'Лампа накаливания':/люминесцент/.test(x)?'Люминесцентная':'';};
+      const n=num1(value), t=tech(value), actual=kind&&tech(val(kind));
+      if((n!==null||t)&&(count||kind)){
+        const fields=[count,kind].filter(Boolean),missing=[];
+        let diff=false;
+        if(n!==null){if(!count||num1(val(count))===null)missing.push('количество ламп');else if(n!==num1(val(count)))diff=true;}
+        if(t){if(!actual)missing.push('тип ламп');else if(t!==actual)diff=true;}
+        const desc=[count?'Количество ламп: '+val(count):null,kind?'Тип: '+val(kind):null].filter(Boolean).join('; ');
+        return row(fields,desc,{...result(diff?'diff':missing.length?'partial':'ok',missing.length?'Не подтверждено: '+missing.join(', '):''),unverified:missing});
+      }
+    }
+    if(/^(?:мощность грилей|мощность гриля|мощность большого гриля|мощность малого гриля)$/.test(key)){
+      const regular=ovenField('мощность гриля')||ovenField('мощность малого гриля');
+      const large=ovenField('мощность большого гриля','мощность полного гриля');
+      const k=key==='мощность грилей'?(large||regular):key==='мощность большого гриля'?large:key==='мощность малого гриля'?(ovenField('мощность малого гриля')||regular):regular;
+      if(!k)return null;
+      const a=powerUnit(value)||powerUnit(name), b=powerUnit(val(k))||powerUnit(k);
+      if(!a||!b||nums(value).length!==1||nums(val(k)).length!==1)return row([k],val(k),result('partial','Уточните единицы и мощность'));
+      const off=scale(num1(val(k)),b), our=scale(num1(value),a);
+      const explain=key==='мощность грилей'&&large?'Суммарный режим большого гриля, не мощность малого гриля':'Мощность в ваттах';
+      return row([k],off+' Вт',equal(our===off,explain));
+    }
+    const ovenCounts={
+      'количество духовых шкафов':['количество духовок','количество духовых шкафов'],
+      'уровни приготовления':['количество уровней приготовления','уровни приготовления'],
+      'количество уровней приготовления':['количество уровней приготовления','уровни приготовления']
+    };
+    if(ovenCounts[key]){
+      const k=ovenField(...ovenCounts[key]);if(k)return directNumeric(k,'шт.');
+    }
+  }
+  if(cooker&&(key==='количество конфорок'||key==='общее количество конфорок')){
+    const k=find('количество зон приготовления','количество конфорок','количество зон нагрева');if(k)return directNumeric(k,'шт.');
+  }
+  if(cooker&&(key==='интенсивный режим (booster)'||key==='booster')&&(isYes(value)||isNo(value))){
+    const k=keys.find(k=>/^количество зон приготовления с функцией максимальн/i.test(k));
+    if(k&&num1(val(k))!==null)return row([k],val(k),yesMatch(num1(val(k))>0));
+  }
+
   // Старую и новую шкалы не конвертируем: на нашем сайте они уже указаны через "/".
   if(key==='класс энергопотребления (россия/европа)'||key==='класс энергоэффективности (россия/европа)'){
     const grades=clean(value).toUpperCase().replace(/А/g,'A').split('/').map(x=>x.trim());
@@ -1779,4 +1953,4 @@ init();
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.1", "file": "smeg-spec-cheker.user.js"});
+})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.2", "file": "smeg-spec-cheker.user.js"});
