@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smeg: сверка характеристик (sm-rus ↔ smeg.com/ru + smeg-store)
 // @namespace    sm.rus.spec-checker
-// @version      1.4.5
+// @version      1.4.6
 // @description  Сверяет характеристики sm-rus.ru с официальными smeg.com/ru и smeg-store.ru. Подсветка расхождений на странице, попап с вердиктом, чипы «где найдено», CSV-отчёт, поддержка /compare/ и комплектов. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://sm-rus.ru/*
@@ -20,7 +20,7 @@
 (function () {
 'use strict';
 
-const VER = '1.4.5';
+const VER = '1.4.6';
 const FETCH_MS = 22000, OVERALL_MS = 60000, CACHE_TTL = 24 * 3600 * 1000;
 
 const SOURCES = [
@@ -147,6 +147,22 @@ function iconEvidence(img, group='') {
   const heading=alt.split(':')[0].trim();
   return {name:heading&&heading.length<=85?heading:'',code,group};
 }
+function productFormText(doc,url) {
+  const values=[];
+  const keep=x=>{x=clean(x);if(x&&x.length<=600&&!values.includes(x))values.push(x);};
+  const model=String(url||'').split(/[?#]/)[0].replace(/\/$/,'').split('/').pop()?.toUpperCase()||'';
+  const hasModel=x=>model&&String(x||'').toUpperCase().split(/[^A-Z0-9]+/).includes(model);
+  for(const md of doc.querySelectorAll('meta[property="og:description"],meta[name="description"],meta[property="og:title"]')){
+    const value=md.getAttribute('content');
+    if(hasModel(value))keep(value);
+  }
+  for(const el of doc.querySelectorAll('[itemtype$="/Product"] [itemprop="description"]')){
+    const scope=el.closest('[itemtype$="/Product"]');
+    const sku=scope?.querySelector('[itemprop="sku"],[itemprop="model"],[itemprop="name"]');
+    if(hasModel(sku?.getAttribute('content')||sku?.textContent))keep(el.getAttribute('content')||txt(el));
+  }
+  return values;
+}
 function parseSmegCom(html, url) {
   const doc = domOf(html);
   const root = doc.querySelector('#productFeatures') || doc.body;
@@ -173,7 +189,7 @@ function parseSmegCom(html, url) {
   root.querySelectorAll('.product-detail .detail_icons img[alt]').forEach(img=>icons.push(iconEvidence(img,groupOf(img))));
   const h1 = doc.querySelector('h1');
   if (!Object.keys(specs).length) return null;
-  return { source: 'smeg', name: 'smeg.com/ru', url, title: clean(txt(h1)) || clean(doc.title), specs, sections, icons };
+  return { source: 'smeg', name: 'smeg.com/ru', url, title: clean(txt(h1)) || clean(doc.title), formText: productFormText(doc,url), specs, sections, icons };
 }
 function parseSmegStore(html, url) {
   const doc = domOf(html);
@@ -197,7 +213,7 @@ function parseSmegStore(html, url) {
   });
   const h1 = doc.querySelector('h1');
   if (!Object.keys(specs).length) return null;
-  return { source: 'store', name: 'smeg-store.ru', url, title: clean(txt(h1)) || clean(doc.title), specs, sections, icons };
+  return { source: 'store', name: 'smeg-store.ru', url, title: clean(txt(h1)) || clean(doc.title), formText: productFormText(doc,url), specs, sections, icons };
 }
 const PARSERS = { smeg: parseSmegCom, store: parseSmegStore };
 
@@ -852,11 +868,26 @@ function matchOne(name,value,rec,used) {
       const family=find('семейство продуктов'), freezer=find('сумма объемов морозильников','объем морозильной камеры','объем морозильного отделения');
       if(family&&freezer&&/холодильник/i.test(val(family))&&num1(val(freezer))>0)return row([family,freezer],val(family)+'; '+val(freezer),result('ok','Морозильное отделение подтверждено'));
     }
-    if(key==='форм-фактор'&&/side.by.side|бок о бок/.test(local)){
-      const k=find('категория','тип холодильника','форм-фактор');
-      if(k&&/side.by.side|бок о бок/i.test(val(k)))return row([k],val(k),result('ok'));
-      if(/side.by.side/i.test(rec.title))return row(k?[k]:['Название карточки'],rec.title,result('ok','Категория указана в названии'));
-      if(k&&/4[ -]*х двер|четырехдвер/i.test(val(k)))return row([k],val(k),result('partial','Многодверная конструкция не подтверждает компоновку бок о бок'));
+    if(key==='форм-фактор'&&/side[\s–—-]*by[\s–—-]*side|бок\s*о\s*бок/.test(local)){
+      const side=x=>/side[\s–—-]*by[\s–—-]*side|бок\s*о\s*бок/i.test(x);
+      const entry=allFields('форм-фактор','тип холодильника','категория').find(k=>side(val(k)));
+      if(entry)return row([entry],val(entry),result('ok','Официально указан Side-by-Side'));
+      const exact=find('форм-фактор');
+      if(exact&&/french door|французск.*двер|bottom mount|top mount|морозильн.*(?:сверху|снизу)/i.test(val(exact)))
+        return row([exact],val(exact),result('diff','Указан другой форм-фактор'));
+      const titleText=[rec.title,...(rec.formText||[])].find(side);
+      if(titleText)return row(['Описание модели'],'Бок о бок (Side-by-Side)',result('ok','В описании модели: '+titleText));
+      // Проверенные записи именно этих моделей в официальном каталоге.
+      // Четыре двери сами по себе не доказывают Side-by-Side.
+      const model=String(rec.url||'').split(/[?#]/)[0].replace(/\/$/,'').split('/').pop()?.toUpperCase()||'';
+      const source=rec.source==='smeg'&&['FQI48XD','FQI48KD','FQI60KD','FQ60XDAIE','FQ60XDE','FQ960BL6','FQ960P6','FQ960PB6','FQ60CPO6'].includes(model)
+        ?'SMEG France, раздел Side-by-Side: https://www.smeg.com/fr/refrigerateurs/refrigerateurs-side-by-side'
+        :rec.source==='store'&&['FQI48XD','FQI48KD'].includes(model)
+        ?'Описание модели в официальном каталоге smeg-store.ru: https://smeg-store.ru/category/holodilniki/kholodilniki/'
+        :rec.source==='store'&&model==='FQI48XE'
+        ?'Описание модели: https://smeg-store.ru/fqi48xe/':'';
+      if(source)return row(['Подтверждённая официальная категория'],'Бок о бок (Side-by-Side)',result('ok',source));
+      return null;
     }
     if(key==='обработка против отпечатков пальцев'){
       const fields=candidatesOf('отделка','тип нерж. стали двери','обработка против отпечатков пальцев');
@@ -2136,4 +2167,4 @@ init();
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.5", "file": "smeg-spec-cheker.user.js"});
+})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.6", "file": "smeg-spec-cheker.user.js"});
