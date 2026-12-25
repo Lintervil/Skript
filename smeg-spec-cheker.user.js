@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smeg: сверка характеристик (sm-rus ↔ smeg.com/ru + smeg-store)
 // @namespace    sm.rus.spec-checker
-// @version      1.4.7
+// @version      1.4.8
 // @description  Сверяет характеристики sm-rus.ru с официальными smeg.com/ru и smeg-store.ru. Подсветка расхождений на странице, попап с вердиктом, чипы «где найдено», CSV-отчёт, поддержка /compare/ и комплектов. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://sm-rus.ru/*
@@ -20,7 +20,7 @@
 (function () {
 'use strict';
 
-const VER = '1.4.7';
+const VER = '1.4.8';
 const FETCH_MS = 22000, OVERALL_MS = 60000, CACHE_TTL = 24 * 3600 * 1000;
 
 const SOURCES = [
@@ -1015,10 +1015,10 @@ function matchOne(name,value,rec,used) {
       if(k)return row([k],val(k),compareField(name,value,val(k)));
     }
     if(key==='фиксированных полок на двери'){
-      const k=find('количество фиксированных полок на дверце','количество фиксированных полок на двери');
-      if(k)return directNumeric(k);
-      const b=find('количество полок для бутылок');
-      if(b)return row([b],val(b),result('partial','Указаны полки для бутылок без уточнения, фиксированные ли они'));
+      // Назначение полки (для бутылок) не доказывает её фиксированность.
+      const fields=allFields('количество фиксированных полок на дверце','количество фиксированных полок на двери','количество нерегулируемых полок на дверце','количество нерегулируемых полок на двери');
+      const k=fields.find(k=>fieldComp(k)==='fridge')||fields.find(k=>!fieldComp(k));
+      return k?directNumeric(k):null;
     }
     if(key==='оснащение холодильной камеры'){
       const k=groupedKey(/холодильн/i,'аксессуары','оснащение холодильной камеры');
