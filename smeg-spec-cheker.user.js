@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smeg: сверка характеристик (sm-rus ↔ smeg.com/ru + smeg-store)
 // @namespace    sm.rus.spec-checker
-// @version      1.4.0
+// @version      1.4.1
 // @description  Сверяет характеристики sm-rus.ru с официальными smeg.com/ru и smeg-store.ru. Подсветка расхождений на странице, попап с вердиктом, чипы «где найдено», CSV-отчёт, поддержка /compare/ и комплектов. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://sm-rus.ru/*
@@ -20,7 +20,7 @@
 (function () {
 'use strict';
 
-const VER = '1.4.0';
+const VER = '1.4.1';
 const FETCH_MS = 22000, OVERALL_MS = 60000, CACHE_TTL = 24 * 3600 * 1000;
 
 const SOURCES = [
@@ -143,7 +143,7 @@ function putOfficial(specs, sections, name, value, group='') {
 function iconEvidence(img, group='') {
   const alt=clean(img.getAttribute('alt')||img.getAttribute('data-original-title')||img.getAttribute('title'));
   const src=img.getAttribute('src')||img.getAttribute('data-src')||'';
-  const code=(src.split('?')[0].split('/').pop()||'').replace(/\.[^.]+$/,'').replace(/_web$/i,'').toUpperCase();
+  const code=(src.split('?')[0].split('/').pop()||'').replace(/\.[^.]+$/,'').replace(/_(?:web|\d+dpi)$/i,'').toUpperCase();
   const heading=alt.split(':')[0].trim();
   return {name:heading&&heading.length<=85?heading:'',code,group};
 }
@@ -478,12 +478,82 @@ function matchOne(name,value,rec,used) {
   const cat=normName(val(find('семейство продуктов'))+' '+rec.title);
   const fridge=/холодильник|refrigerator/.test(cat)||!!find('сумма объемов морозильников','тип компрессора','тип охлаждения');
   const dish=/посудомоеч|dishwasher/.test(cat)||!!find('температура мойки','количество комплектов посуды','загрузка, комплектов');
-  if(key==='класс энергопотребления (россия/европа)'){
-    const k=find('класс энергоэффективности','класс энергопотребления');
-    const grades=String(value).toUpperCase().split('/').map(x=>x.trim());
-    if(k&&grades.length===2){
-      const other=clean(val(k)).toUpperCase();
-      return row([k],val(k),other===grades[1]?result('partial','Европейский класс совпадает; российский отдельно не подтверждён'):result('diff','Европейский класс не совпадает'));
+  // Старую и новую шкалы не конвертируем: на нашем сайте они уже указаны через "/".
+  if(key==='класс энергопотребления (россия/европа)'||key==='класс энергоэффективности (россия/европа)'){
+    const grades=clean(value).toUpperCase().replace(/А/g,'A').split('/').map(x=>x.trim());
+    const grade=x=>clean(x).toUpperCase().replace(/А/g,'A').match(/^[A-G]\+{0,4}$/)?.[0];
+    const fields=keys.filter(k=>/^(?:новый )?класс (?:энергоэффективности|энергопотребления)(?:\s*\([^)]*\))?$/i.test(fieldKey(k.split(' — ')[0])));
+    if(grades.length===2&&grade(grades[0])&&/^[A-G]$/.test(grades[1])){
+      const k=fields.find(k=>/2019|европ|новая шкала/i.test(k+' '+(rec.sections?.[k]||''))&&/^[A-G]$/.test(grade(val(k))||''))||
+        fields.find(k=>!/росси|стар(?:ый|ая)|2010/i.test(k+' '+(rec.sections?.[k]||''))&&/^[A-G]$/.test(grade(val(k))||''));
+      const legacy=fields.find(k=>/росси|стар(?:ый|ая)|2010/i.test(k+' '+(rec.sections?.[k]||''))||/\+/.test(grade(val(k))||''));
+      if(k){
+        const off=grade(val(k)), old=legacy&&grade(val(legacy));
+        if(off!==grades[1])return row([k],val(k),result('diff','Европейский класс не совпадает'));
+        if(old&&old!==grades[0])return row([legacy,k],old+'/'+off,result('diff','Старый класс не совпадает'));
+        return row([k,legacy],old?old+'/'+off:val(k),result('ok',old?'Обе шкалы совпадают':'Совпадает класс по новой европейской шкале; старый отдельно не сравнивался'));
+      }
+      if(legacy)return row([legacy],val(legacy),equal(grade(val(legacy))===grades[0],'Сравнение по старой шкале; новая не указана'));
+      return null;
+    }
+  }
+  // Значение в градусах и механизм регулировки — принципиально разные поля.
+  if((key==='регулировка температуры'||key==='температурный диапазон'||key==='диапазон температур')&&nums(value).length){
+    const ranges=keys.filter(k=>/^(?:регулировка температуры|температурный диапазон|диапазон температур)$/i.test(fieldKey(k.split(' — ')[0]))&&nums(val(k)).length===2);
+    const groupOf=k=>normName(rec.sections?.[k]||k.split(' — ')[1]||'');
+    const secondary=k=>/(?:втор(?:ая|ой|ую)|2[- ]?я|2[- ]?й|дополнительн|треть)/i.test(k+' '+groupOf(k));
+    const main=k=>/основн.*духов|главн.*духов|1[- ]?я духов/i.test(k+' '+groupOf(k));
+    const primary=ks=>{const p=ks.filter(main);return p.length===1?p[0]:ks.length===1?ks[0]:null;};
+    const range=primary(ranges.filter(k=>!secondary(k)));
+    const tempKeys=(...labels)=>keys.filter(k=>labels.includes(fieldKey(k.split(' — ')[0]))&&!secondary(k)&&nums(val(k)).length===1);
+    const lows=tempKeys('минимальная температура','минимальная температура духовки','температура минимальная');
+    const highs=tempKeys('максимальная температура','максимальная температура духовки','температура максимальная');
+    const pairs=lows.flatMap(l=>highs.filter(h=>groupOf(l)===groupOf(h)).map(h=>[l,h]));
+    const mainPairs=pairs.filter(([l,h])=>main(l)||main(h));
+    const pair=mainPairs.length===1?mainPairs[0]:pairs.length===1?pairs[0]:null;
+    const lo=pair?.[0]||(!highs.length?primary(lows):null);
+    const hi=pair?.[1]||(!lows.length?primary(highs):null);
+    if(range)return row([range],val(range),numeric(nums(value),nums(val(range)),'°C'));
+    if(lo&&hi&&nums(val(lo)).length===1&&nums(val(hi)).length===1)return row([lo,hi],num1(val(lo))+'–'+num1(val(hi))+' °C',numeric(nums(value),[num1(val(lo)),num1(val(hi))],'°C'));
+    if((lo&&nums(val(lo)).length===1)||(hi&&nums(val(hi)).length===1)){
+      const k=lo&&nums(val(lo)).length===1?lo:hi;
+      const expected=k===lo?nums(value)[0]:nums(value).at(-1);
+      return row([k],val(k),result(num1(val(k))===expected?'partial':'diff','Доступна только '+(k===lo?'нижняя':'верхняя')+' граница диапазона'));
+    }
+    return null;
+  }
+  // Тип дисплея (LED/LCD/TFT/OLED) не равен типу управления (Touch).
+  if(key==='дисплей'||key==='тип дисплея'){
+    const tech=x=>{
+      x=normName(x);
+      if(/oled|органическ.*светодиод/.test(x))return 'OLED';
+      if(/tft/.test(x))return 'TFT';
+      if(/lcd|жидкокристалл|(?:^|\s)жк(?:\s|$)/.test(x))return 'LCD';
+      if(/(?:^|[^a-z])led(?:[^a-z]|$)|светодиод/.test(x))return 'LED';
+      return '';
+    };
+    const t=tech(value);
+    if(t){
+      const fields=keys.filter(k=>/^(?:тип дисплея|дисплей|тип экрана|экран)$/i.test(fieldKey(k.split(' — ')[0])));
+      const typed=fields.filter(k=>tech(val(k)));
+      const display=typed.find(k=>fieldKey(k)==='тип дисплея')||typed[0];
+      if(display){
+        const o=tech(val(display));
+        if(t===o)return row([display],val(display),result('ok','Тип дисплея совпадает'));
+        // LED может означать подсветку LCD: не делаем вывод о технологии матрицы.
+        if([t,o].includes('LCD')&&[t,o].includes('LED'))return row([display],val(display),result('partial','LED и LCD описывают разные свойства; требуется уточнение'));
+        return row([display],val(display),result('diff','Тип дисплея отличается'));
+      }
+      const color=find('цвет светодиодного дисплея');
+      if(t==='LED'&&color&&!isNo(val(color))&&clean(val(color)))return row([color],'Светодиодный (LED)',result('ok','Подтверждён полем цвета светодиодного дисплея: '+val(color)));
+      const dName=find('название дисплея','display name');
+      // Официальный английский SMEG описывает эту конкретную пиктограмму
+      // DigiScreen как 4.3" LED. Сенсорное управление само по себе этого не доказывает.
+      const digi=iconFor(['DISPLAY_NAME_DIGISCREEN'],['DigiScreen']);
+      if(t==='LED'&&(digi||(dName&&/^digiscreen$/i.test(clean(val(dName)))))){
+        return row([dName,digi?'Пиктограмма: DigiScreen':null],'Светодиодный (LED)',result('ok','Технология LED подтверждена производителем для DigiScreen'));
+      }
+      return null;
     }
   }
   if(key==='страна-производитель'){
@@ -818,18 +888,36 @@ function matchOne(name,value,rec,used) {
     if(key==='подключение к одной фазе'){
       const k=find('тип подключения');if(k&&/однофазн/i.test(val(k)))return row([k],val(k),yesMatch(true));
     }
+    if(key==='корзины'&&/ручк|нержавеющ|сер[а-я]*/.test(local)){
+      const color=find('цвет корзин'),handle=find('ручка','ручки корзин');
+      const fields=[color,handle].filter(Boolean);
+      if(fields.length){
+        const off=normName(fields.map(val).join('; ')),missing=[];
+        if(/сер[а-я]*/.test(local)&&!/(?:сер[а-я]*|серебр[а-я]*)/.test(off))missing.push('серый цвет');
+        if(/пластик/.test(local)&&!/пластик/.test(off))missing.push('пластиковые ручки');
+        if(/нержавеющ/.test(local)&&!/нержавеющ/.test(off))missing.push('вставки из нержавеющей стали');
+        return row(fields,fields.map(k=>k+' — '+val(k)).join('; '),{...result(missing.length?'partial':'ok',missing.length?'Не подтверждено: '+missing.join(', '):''),unverified:missing});
+      }
+    }
     if(key==='верхняя корзина'||key==='нижняя корзина'){
       const k=find(key),height=key==='верхняя корзина'?find('верхняя корзина, регулируемая по высоте'):null;
       const fields=[k,height].filter(Boolean);
       if(fields.length){
-        const off=normName(fields.map(val).join('; ')),items=splitFeatures(local),missing=items.filter(x=>{
+        const off=normName(fields.map(val).join('; ')),items=splitFeatures(local);
+        const antiDrop=key==='нижняя корзина'?iconFor(['BASKET_ANTI_DROP'],['Насадки против капель','Rompi-Goccia']):null;
+        const antiField=key==='нижняя корзина'?find('насадки против капель','система насадок против капель','rompi-goccia'):null;
+        const antiEvidence=antiDrop||antiField&&!isNo(val(antiField));
+        const missing=items.filter(x=>{
           if(/уровн.*высот|уровн.*регулировк/.test(x))return !(height&&num1(x)===num1(val(height)));
           if(/фиксированн.*держател/.test(x))return !/фиксированн.*держател/.test(off);
           if(/регулируем.*держател/.test(x))return !/регулируем.*держател/.test(off);
-          if(/складн.*держател/.test(x))return !(/складн/.test(off)&&num1(x)===num1(off));
+          if(/складн.*держател/.test(x))return !(/складн.*(?:полк|держател)/.test(off)&&num1(x)===num1(off));
+          if(/rompi.?goccia|насад.*против капель/.test(x))return !antiEvidence;
           return !off.includes(x);
         });
-        return row(fields,fields.map(k=>k+' — '+val(k)).join('; '),result(missing.length?'partial':'ok',missing.length?'Не подтверждено: '+missing.join(', '):''));
+        const evidence=[...fields,...(antiField?[antiField]:[]),...(antiDrop?['Пиктограмма: Насадки против капель']:[])];
+        const description=fields.map(k=>k+' — '+val(k)).concat(antiEvidence?['Насадки против капель (Rompi-Goccia)']:[]).join('; ');
+        return row(evidence,description,{...result(missing.length?'partial':'ok',missing.length?'Не подтверждено: '+missing.join(', '):''),unverified:missing});
       }
     }
     if(/flexi duo|flexiduo|флекси дуо/.test(key)){
@@ -1691,4 +1779,4 @@ init();
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.0", "file": "smeg-spec-cheker.user.js"});
+})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.1", "file": "smeg-spec-cheker.user.js"});
