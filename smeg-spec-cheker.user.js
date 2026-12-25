@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smeg: сверка характеристик (sm-rus ↔ smeg.com/ru + smeg-store)
 // @namespace    sm.rus.spec-checker
-// @version      1.1.0
+// @version      1.2.0
 // @description  Сверяет характеристики sm-rus.ru с официальными smeg.com/ru и smeg-store.ru. Подсветка расхождений на странице, попап с вердиктом, чипы «где найдено», CSV-отчёт, поддержка /compare/ и комплектов.
 // @author       internal
 // @match        https://sm-rus.ru/*
@@ -20,7 +20,7 @@
 (function () {
 'use strict';
 
-const VER = '1.1.0';
+const VER = '1.2.0';
 const FETCH_MS = 22000, OVERALL_MS = 60000, CACHE_TTL = 24 * 3600 * 1000;
 
 const SOURCES = [
@@ -481,8 +481,11 @@ function matchOne(name,value,rec,used) {
     if(lo||hi) return row([lo||hi],val(lo||hi),result('partial','Есть только одна граница диапазона'));
   }
   if(key==='внутреннее стекло' && /сплошное/.test(local) && /съемное/.test(local)){
-    const ks=[find('внутреннее стекло дверцы сплошное'),find('внутренние стекла дверцы съемные')].filter(Boolean);
-    if(ks.length)return row(ks,ks.map(k=>k+' — '+val(k)).join('; '),ks.some(k=>isNo(val(k)))?result('diff'):ks.length===2&&ks.every(k=>isYes(val(k)))&&splitFeatures(local).length===2?result('ok'):result('partial'));
+    const attrs={'сплошное':find('внутреннее стекло дверцы сплошное'),'съемное':find('внутренние стекла дверцы съемные')};
+    const ks=Object.values(attrs).filter(Boolean);
+    const unverified=splitFeatures(local).filter(x=>!isYes(val(attrs[x])));
+    if(ks.length)return row(ks,ks.map(k=>k+' — '+val(k)).join('; '),ks.some(k=>isNo(val(k)))?result('diff'):
+      {...result(unverified.length?'partial':'ok'),unverified});
   }
   if(key==='таймер'){
     const timer=find('таймер'), prog=find('программирование времени'), minute=find('таймер поминутный'), end=find('таймер окончания приготовления'), sound=find('акустический сигнал окончания приготовления','акустический сигнал в конце приготовления');
@@ -498,7 +501,8 @@ function matchOne(name,value,rec,used) {
       if(/окончан/.test(x))return !/конце приготовления|автоматическое отключение/i.test(val(prog)) && (!end||isNo(val(end))||val(end)==='0');
       return true;
     });
-    return row(fields,desc(),missing.length?result('partial','Нет подтверждения — '+missing.join(', ')):result('ok'));
+    if((sound && /звуков/.test(local) && isNo(val(sound))) || (prog && /отлож|отсроч/.test(local)&&isNo(val(prog))))return row(fields,desc(),result('diff','Функция явно отключена или отсутствует'));
+    return row(fields,desc(),{...result(missing.length?'partial':'ok',missing.length?'Нет подтверждения — '+missing.join(', '):''),unverified:missing});
   }
   const groups=keys.filter(k=>/функции приготовления|^другие функции$|^другие опции$|^режимы приготовления$/i.test(k));
   const options=groups.flatMap(k=>splitFeatures(val(k)).map(v=>({k,v,n:normName(v)})));
@@ -534,7 +538,9 @@ function matchOne(name,value,rec,used) {
   const done=r=>row([k],off,r);
   if(key==='способ установки' && other.split(' или ').includes(local))return done(result('ok'));
   if(key==='коллекция' && local==='основная линейка' && other==='универсальный')return done(result('partial','Уточните название коллекции'));
-  if(key==='цвет' && local==='серый' && /grey|gray|серый/.test(other))return done(result('partial','Уточните оттенок'));
+  if(key==='цвет' && local==='серый' && /^(neptune gr[ae]y|серый нептун( \(neptune gr[ae]y\))?)$/.test(other))return done(result('ok','Совпадает основной цвет'));
+  if(key==='материал внутренней камеры' && local.replace(/ *\(ever clean\)/,'')==='эмаль легкой очистки' && other==='эмаль легкой очистки')return done(result('ok'));
+  if(/^решетка для противня$/.test(key) && (isYes(value)||isNo(value)) && /^\d+$/.test(other))return done(yesMatch(+other>0));
   if(key==='материал панели конфорок' && /стеклокерамик/.test(local) && other==='стекло')return done(result('partial','Тип стекла не указан'));
   if(/^(элементы управления|переключатели|управление сенсорное)/.test(key) && /сенсор|touch/.test(local+' '+key) && /сенсор|touch/.test(other))return done(isNo(value)?result('diff'):result('ok'));
   if(key==='тангенциальное охлаждение' && fieldKey(k)==='система охлаждения' && isYes(off))return done(result('partial','Уточните тип охлаждения'));
@@ -554,7 +560,7 @@ function matchOne(name,value,rec,used) {
   if(isYes(off)&&!isYes(value)&&!isNo(value))return done(result('partial','Подтверждено наличие, но не тип'));
   return done(compareField(name,value,off));
 }
-function compareSpecs(ours,sources){
+function compareSpecs(ours,sources,identity){
   const rows=[],matched=new Set();
   for(const s of sources){
     if(!s.ok)continue;
@@ -573,15 +579,41 @@ function compareSpecs(ours,sources){
   }
   for(const [name,oursVal] of Object.entries(ours))if(!matched.has(name))
     rows.push({name,ours:oursVal,off:'',offSrc:'',status:'only_ours',explain:'Не найдено соответствие'});
-  return rows;
+  return reviewRows(rows,identity);
+}
+function groupRows(rows,name){
+  return rows.filter(r=>r.status!=='only_off'&&normName(r.name)===normName(name));
 }
 function inlineResult(rows,name){
-  const hits=rows.filter(r=>r.status!=='only_off'&&normName(r.name)===normName(name));
-  if(hits.length<2)return hits[0];
+  const hits=groupRows(rows,name);
   const worst=hits.find(r=>r.status==='diff')||hits.find(r=>r.status==='partial')||hits[0];
-  return {...worst,offSrc:'',off:hits.map(r=>r.offSrc+' — '+r.off+' ('+stLabel(r.status)+')').join('\n'),explain:hits.map(r=>r.offSrc+' — '+r.explain).join('\n')};
+  return worst && {...worst,hits};
 }
-
+function setManual(hits,checked){
+  for(const r of hits){
+    r.status=checked?'ok':r.auto;
+    r.manual=checked;
+    r.explain=(checked?'Подтверждено вручную. ':'')+r.reason;
+  }
+}
+function reviewRows(rows,identity){
+  for(const name of new Set(rows.filter(r=>r.ours && r.offSrc).map(r=>r.name))){
+    const hits=groupRows(rows,name);
+    if(hits.every(r=>Array.isArray(r.unverified)) &&
+       !hits[0].unverified.some(x=>hits.every(r=>r.unverified.includes(x)))){
+      for(const r of hits)if(r.status==='partial'){
+        r.status='ok';
+        r.explain='Подтверждено по двум источникам. '+r.offSrc+' не уточняет — '+r.unverified.join(', ');
+        r.combined=true;
+      }
+    }
+    if(!hits.some(r=>r.status==='partial')||hits.some(r=>r.status==='diff'))continue;
+    const token='sg-confirm-v1:'+JSON.stringify([identity,name,hits[0].ours,hits.map(r=>[r.offSrc,r.off,r.status,r.explain])]);
+    hits.forEach(r=>Object.assign(r,{token,auto:r.status,reason:r.explain}));
+    try { if(GM_getValue(token,false)===true)setManual(hits,true); } catch {}
+  }
+  return rows;
+}
 /* ============================ ИКОНКИ / UI ============================ */
 const SVG = {
   ok: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12.5l3.2 3.2L17 9"/></svg>',
@@ -680,6 +712,17 @@ GM_addStyle(`
 #sg-body .sg-more{padding:10px 14px;overflow-wrap:anywhere;border-top:1px solid #513a36}
 #sg-body .sg-more summary{cursor:pointer;color:#ffc4a5;font-weight:700}
 #sg-body .sg-more div{padding:8px 0;border-bottom:1px solid #41302c}
+.sg-pop{box-sizing:border-box}
+.sg-pop .val.sg-source-ok{border-color:#4ec98a}
+.sg-pop .val.sg-source-partial{border-color:#f0a830}
+.sg-pop .sg-caption,.sg-pop .sg-check{display:flex;align-items:center;gap:8px;font-weight:700}
+.sg-pop .sg-caption{margin-top:7px;justify-content:space-between}
+.sg-pop .sg-source-ok .sg-caption,.sg-pop .sg-check{color:#8fe6b8}
+.sg-pop .sg-source-partial .sg-caption{color:#ffd58a}
+.sg-pop .sg-source-diff .sg-caption{color:#ff9d92}
+.sg-pop .sg-check{cursor:pointer;margin-right:auto}
+.sg-pop .sg-check input{appearance:auto;position:static;width:18px;height:18px;opacity:1;accent-color:#34bb81;cursor:pointer}
+.sg-pop .val small{color:#cdb6ac;display:block;margin-top:4px}
 .sg-pop .val,.sg-pop .verdict span{white-space:pre-line;overflow-wrap:anywhere}
 #sg-toast.show{opacity:1;visibility:visible;transform:translateX(-50%)}
 `);
@@ -715,18 +758,43 @@ function showPop(anchor, rec) {
   closePop();
   const p = document.createElement('div');
   p.className = 'sg-pop sg-scroll';
-  const verdict = rec.status === 'ok' ? 'Совпадает' : rec.status === 'diff' ? 'Расхождение — проверьте, какое значение верное' : rec.status === 'partial' ? 'Частичное совпадение' : 'Только на нашем сайте';
-  p.innerHTML = '<b>' + esc(rec.name) + '</b>' + (rec.offSrc ? ' <span style="color:#b39a92;font-size:10px">(' + esc(rec.offSrc) + ')</span>' : '') +
-    '<div class="lbl">У нас</div><div class="val">' + esc(rec.ours || '—') + '</div>' +
-    '<div class="lbl">Официально</div><div class="val off">' + esc(rec.off || '—') + '</div>' +
-    '<div class="verdict ' + rec.status + '">' + (SVG[rec.status] || SVG.info) + '<span><b>' + verdict + '</b>' + (rec.explain ? '<br>' + esc(rec.explain) : '') + '</span></div>' +
-    '<div class="lbl">Модель найдена</div><div class="sg-chips" style="margin-top:6px">' + (rec.found || []).map(f => '<span class="sg-loc hit">' + esc(f.toUpperCase()) + '</span>').join('') + (rec.missing || []).map(f => '<span class="sg-loc miss">' + esc(f.toUpperCase()) + '</span>').join('') + '</div>' +
-    '<div class="act"><button class="cp">Копировать оф.</button><button class="sec cl">Закрыть</button></div>';
+  const hits=rec.hits||[rec];
+  const title=rec.manual?'Подтверждено вручную':stTitle(rec.status);
+  p.innerHTML='<b>'+esc(rec.name)+'</b><div class="lbl">У нас</div><div class="val">'+esc(rec.ours)+'</div>'+
+    SOURCES.map(src=>{
+      const hit=hits.find(r=>r.offSrc===src.name);
+      if(!hit)return '<div class="lbl">'+esc(src.name)+'</div><div class="val">'+(rec.missing?.includes(src.name)?'Модель не найдена':'Нет сопоставленного поля')+'</div>';
+      const label=hit.manual?'Подтверждено вручную':hit.combined?'Подтверждено по двум источникам':stTitle(hit.status);
+      return '<div class="lbl">'+esc(src.name)+'</div><div class="val sg-source-'+hit.status+'">'+esc(hit.off)+
+        '<div class="sg-caption">'+esc(label)+'<button type="button" class="sec cp" data-source="'+hits.indexOf(hit)+'">Копировать</button></div>'+
+        (hit.explain?'<small>'+esc(hit.reason||hit.explain)+'</small>':'')+'</div>';
+    }).join('')+
+    '<div class="verdict '+rec.status+'">'+SVG[rec.status]+'<b>'+esc(title)+'</b></div>'+
+    '<div class="act">'+(rec.token?'<label class="sg-check"><input type="checkbox" '+(rec.manual?'checked':'')+'> Совпадает</label>':'')+
+    '<button type="button" class="sec cl">Закрыть</button></div>';
+  p.querySelectorAll('.cp').forEach(button=>button.onclick=()=>{
+    try {GM_setClipboard(hits[+button.dataset.source].off,'text');button.textContent='Скопировано';}
+    catch {button.textContent='Ошибка копирования';}
+  });
+  const check=p.querySelector('input');
+  if(check)check.onchange=()=>{
+    try { GM_setValue(rec.token,check.checked); }
+    catch {check.checked=!check.checked;toast('Не удалось сохранить отметку');return;}
+    setManual(hits,check.checked);
+    const top=body.scrollTop;
+    const opened=[...body.querySelectorAll('.sg-src')].map(src=>[...src.querySelectorAll('details[open] summary')].map(el=>el.textContent.split(' · ')[0]));
+    closePop();
+    refreshReport();
+    body.querySelectorAll('.sg-src').forEach((src,i)=>src.querySelectorAll('details').forEach(el=>{
+      el.open=opened[i]?.includes(el.querySelector('summary').textContent.split(' · ')[0])||false;
+    }));
+    body.scrollTop=top;
+    toast(check.checked?'Совпадение подтверждено':'Отметка снята');
+  };
   document.body.appendChild(p);
   const r = anchor.getBoundingClientRect();
   p.style.left = scrollX + Math.max(8,Math.min(innerWidth - p.offsetWidth - 8,r.left)) + 'px';
   p.style.top = scrollY + Math.max(8,Math.min(r.bottom + 8,innerHeight - p.offsetHeight - 8)) + 'px';
-  p.querySelector('.cp').onclick = () => { try { GM_setClipboard(String(rec.off || ''), 'text'); } catch (e) {} p.querySelector('.cp').textContent = 'Скопировано ✓'; };
   p.querySelector('.cl').onclick = closePop;
 }
 document.addEventListener('click', e => { if (!e.target.closest('.sg-pop,.sg-show,.sg-inline')) closePop(); });
@@ -743,15 +811,19 @@ function renderSource(label, srcRes, rows) {
     return '<div class="sg-src">' + head + '<div class="sg-stats"><div class="sg-warn">Модель не найдена на этом источнике.' + (srcRes.tried ? '<br>' + esc(srcRes.tried.join(' · ')) : '') + '</div></div></div>';
   }
   const probs = diffs.concat(part);
+  function register(r){
+    panelPops.push(inlineResult(rows,r.name));
+    return panelPops.length-1;
+  }
   function details(status,title) {
     const list=rows.filter(r=>r.offSrc===srcRes.rec.name && r.status===status);
     if(!list.length)return '';
     return '<details class="sg-more"><summary>'+title+' · '+list.length+'</summary>'+
-      list.map(r=>'<div><b>'+esc(r.name)+'</b><br>'+ (r.ours?esc(r.ours)+' → ':'')+esc(r.off)+
+      list.map(r=>'<div><b>'+esc(r.name)+'</b>'+ (r.manual?'<button type="button" class="sg-btn" data-pop="'+register(r)+'">✓ Вручную · изменить</button>':'')+'<br>'+ (r.ours?esc(r.ours)+' → ':'')+esc(r.off)+
         (r.ours?'<br><small>'+esc(r.explain)+'</small>':'')+'</div>').join('')+'</details>';
   }
   const trs = probs.map(r => {
-    const i = panelPops.length; panelPops.push(r);
+    const i = register(r);
     return '<tr class="' + r.status + '"><td class="f">' + esc(r.name) + '</td><td class="o">' + esc(r.ours || '—') + '</td><td>' + esc(r.off || '—') + '</td>' +
       '<td class="a"><button class="sg-inline sg-st-' + r.status + '" data-pop="' + i + '" title="' + stTitle(r.status) + '" style="margin:0">' + (SVG[r.status] || SVG.info) + '</button></td></tr>';
   }).join('');
@@ -877,16 +949,12 @@ async function runProduct() {
     }
   }
   while (sources.length < SOURCES.length) sources.push({ ok: false, tried: [] });
-  const rows = compareSpecs(card.specs, sources);
+  const rows = compareSpecs(card.specs, sources, [location.pathname,models]);
   const found = sources.filter(s => s.ok).map(s => s.rec.name);
   const missing = SOURCES.filter((s, i) => !(sources[i] && sources[i].ok)).map(s => s.name);
   rows.forEach(r => { r.found = found; r.missing = missing; });
-  highlightCard(rows);
   lastReport = { type: 'product', title: card.title, models, url: location.href, rows, sources, nOurs: Object.keys(card.specs).length };
-  renderReport();
-  const summary=Object.keys(card.specs).map(name=>inlineResult(rows,name));
-  const d = summary.filter(r => r?.status === 'diff').length, p = summary.filter(r => r?.status === 'partial').length, nf = sources.filter(s => !s.ok).length;
-  setSt(nf === SOURCES.length ? 'wait' : d ? 'diff' : p ? 'partial' : 'ok', nf === SOURCES.length ? 'Сверка: не найдено' : d || p ? [d ? d + ' расхожд.' : '', p ? p + ' частич.' : ''].filter(Boolean).join(', ') : 'Сверка завершена');
+  refreshReport();
   $('sg-panel').classList.add('open');
 }
 async function runCompare() {
@@ -895,8 +963,7 @@ async function runCompare() {
   let parsed = { products: [], rows: [] };
   for (let i = 0; i < 12; i++) { parsed = parseCompare(); if (parsed.products.length) break; await sleep(700); }
   if (!parsed.products.length) { setBody('<div class="sg-warn">Товары для сравнения не найдены.</div>'); setSt('', 'Сверка Smeg'); return; }
-  const items = [], packs = [];
-  let anyD = 0, anyP = 0, nfAll = 0;
+  const items = [];
   panelPops = [];
   for (let i = 0; i < parsed.products.length; i++) {
     const it = parsed.products[i];
@@ -913,25 +980,42 @@ async function runCompare() {
     }
     const found = sources.filter(s => s.ok).map(s => s.rec.name);
     const missing = SOURCES.filter((s, k) => !(sources[k] && sources[k].ok)).map(s => s.name);
-    if (sources.every(s => !s.ok)) nfAll++;
-    const rows = compareSpecs(it.specs, sources);
+
+    const rows = compareSpecs(it.specs, sources, [new URL(it.href).pathname,it.models]);
     rows.forEach(r => { r.found = found; r.missing = missing; });
-    const summary=Object.keys(it.specs).map(name=>inlineResult(rows,name));
-    anyD += summary.filter(r=>r?.status==='diff').length;
-    anyP += summary.filter(r=>r?.status==='partial').length;
-    packs.push({ rows });
     items.push({ href: it.href, title: it.title, models: it.models, rows, sources });
   }
-  highlightCompare(parsed, packs);
-  lastReport = { type: 'compare', items };
-  // отчёт по первому товару + сводка
+  lastReport = { type: 'compare', items, parsed };
+  refreshReport();
+  $('sg-panel').classList.add('open');
+}
+function refreshReport(){
+  panelPops=[];
+  const items=lastReport.type==='product'?[lastReport]:lastReport.items;
+  let anyD=0,anyP=0,nfAll=0;
+  for(const it of items){
+    if(it.sources.every(s=>!s.ok))nfAll++;
+    for(const name of new Set(it.rows.filter(r=>r.ours).map(r=>r.name))){
+      const status=inlineResult(it.rows,name)?.status;
+      if(status==='diff')anyD++;
+      if(status==='partial')anyP++;
+    }
+  }
+  if(lastReport.type==='product'){
+    highlightCard(lastReport.rows);
+    renderReport();
+  }else{
+    highlightCompare(lastReport.parsed,items);
+    renderCompare(items);
+  }
+  setSt(anyD?'diff':anyP?'partial':nfAll?'wait':'ok',[anyD?anyD+' расхожд.':'',anyP?anyP+' частич.':'',nfAll?nfAll+' не найдено':''].filter(Boolean).join(', ')||'Сверка завершена');
+}
+function renderCompare(items){
   setBody(items.map((it, k) => '<div class="sg-meta" style="margin-top:8px"><b>' + esc(it.title) + '</b></div>' + geoStrip(it.sources) +
     SOURCES.map((s, i) => renderSource(s.name, it.sources[i], it.rows)).join('')).join('') +
     '<div class="sg-actions"><button class="sg-btn" id="sg-csv">⬇ Общий CSV</button></div>');
   $('sg-csv').onclick = exportCsv;
   body.querySelectorAll('[data-pop]').forEach(b => { b.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); showPop(b, panelPops[+b.dataset.pop]); }; });
-  setSt(anyD ? 'diff' : anyP ? 'partial' : nfAll ? 'wait' : 'ok', [anyD ? anyD + ' расхожд.' : '', anyP ? anyP + ' частич.' : '', nfAll ? nfAll + ' не найдено' : ''].filter(Boolean).join(', ') || 'Сверка завершена');
-  $('sg-panel').classList.add('open');
 }
 async function runNow() {
   $('sg-panel').classList.add('open');
