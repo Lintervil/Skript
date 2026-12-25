@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smeg: сверка характеристик (sm-rus ↔ smeg.com/ru + smeg-store)
 // @namespace    sm.rus.spec-checker
-// @version      1.4.2
+// @version      1.4.3
 // @description  Сверяет характеристики sm-rus.ru с официальными smeg.com/ru и smeg-store.ru. Подсветка расхождений на странице, попап с вердиктом, чипы «где найдено», CSV-отчёт, поддержка /compare/ и комплектов. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://sm-rus.ru/*
@@ -20,7 +20,7 @@
 (function () {
 'use strict';
 
-const VER = '1.4.2';
+const VER = '1.4.3';
 const FETCH_MS = 22000, OVERALL_MS = 60000, CACHE_TTL = 24 * 3600 * 1000;
 
 const SOURCES = [
@@ -485,6 +485,86 @@ function matchOne(name,value,rec,used) {
   const allFields=(...labels)=>keys.filter(k=>labels.map(fieldKey).includes(baseKey(k)));
   const cooker=/варочн.*центр|cooker|range cooker/.test(cat)||!!find('конфигурация плиты','количество духовок','тип основной духовки');
   const oven=cooker||/духов|oven/.test(cat);
+  const hobList=/^(?:дополнительные )?(?:функции|опции|функции и опции) (?:(?:индукционной|электрической|стеклокерамической|газовой) )?варочной (?:панели|поверхности)$/.test(key);
+  if(hobList){
+    // Каждый пункт списка — отдельная заявленная возможность. Поиск сначала по
+    // названию (включая настоящее официальное написание), затем по проверенным
+    // синонимам и только затем по списку функций самой варочной панели.
+    const normalize=x=>normFeature(x).replace(/^(?:функция|опция|режим)\s+/,'').replace(/^(?:автоматические)\s+/,'автоматическое ').trim();
+    const groups=[
+      ['автоматическое отключение при перегреве','защита от перегрева','автоотключение при перегреве'],
+      ['автоматическое распознавание посуды','автоматическое определение посуды','автоматическое определение наличия посуды','автоматическое определение диаметра посуды','автоматические определение диаметра посуды','распознавание посуды','определение диаметра посуды'],
+      ['акустический сигнал окончания приготовления','акустический сигнал в конце приготовления','звуковой сигнал окончания приготовления','звуковой сигнал в конце приготовления'],
+      ['индикация выбранной зоны','индикация выбранной конфорки','индикация активной зоны'],
+      ['индикация остаточного тепла','индикатор остаточного тепла','индикаторы остаточного тепла'],
+      ['индикация минимального диаметра посуды','индикатор минимального диаметра посуды'],
+      ['автоматическое отключение при проливании','защита при проливании','защита от перелива','защита от проливания','автоматическое отключение при переливе'],
+      ['блокировка управления от детей','блокировка управления','защита от детей','блокировка от детей'],
+      ['пауза','опция пауза','функция пауза','stop & go','stop&go','pause'],
+      ['поддержание тепла','функция поддержание тепла','режим поддержания тепла','keep warm'],
+      ['объединение зон нагрева','объединение зон','объединение двух зон','опция объединения двух зон (мост)','объединение двух зон (мост)','объединение зон нагрева (bridge)','объединение зон (bridge)','мост','bridge','функция bridge'],
+      ['режим ограничения мощности','ограничение мощности','ограничение потребляемой мощности','режим ограничения потребляемой мощности','eco-logic','эко-логик','режим энергосбережения (eco-logic)'],
+      ['режим ограничения мощности - пошаговый','пошаговое ограничение мощности','режим ограничения мощности пошаговый'],
+      ['автоматическая синхронизация с вытяжками','синхронизация с вытяжкой','автоматическое управление вытяжкой','автовентиляция','auto-vent','autovent'],
+      ['booster','интенсивный режим (booster)','интенсивный режим booster','работа на максимальной мощности (booster)','усиление мощности','максимальный нагрев','power boost','количество зон приготовления с функцией максимальный нагрев','количество зон приготовления с функцией booster'],
+      ['double booster','двойной booster','двойной максимальный нагрев'],
+      ['быстрый старт'],
+      ['быстрый выбор уровня приготовления'],
+      ['индикация оставшегося времени','индикация времени до конца приготовления'],
+      ['таймер окончания приготовления','таймер отключения конфорок','таймер автоматического отключения конфорок'],
+      ['поминутный таймер','таймер поминутный'],
+      ['система автоматического отключения','автоматическое отключение с использованием остаточного тепла']
+    ].map(a=>a.map(normalize));
+    const aliases=item=>{
+      const n=normalize(item),family=groups.find(a=>a.includes(n));
+      return new Set(family||[n]);
+    };
+    const hobSection=k=>/варочн.*(?:панел|поверхност)|конфорк|зоны приготовления/i.test(rec.sections?.[k]||k.split(' — ')[1]||'');
+    const ovenSection=k=>/духов|камера духов/i.test(rec.sections?.[k]||k.split(' — ')[1]||'');
+    const hobOnly=!cooker&&(/варочн.*(?:панел|поверхност)|hob/.test(cat)||!!find('количество индукционных зон приготовления','количество зон приготовления'));
+    const items=[...new Set(splitFeatures(value))];
+    const fields=new Set(),shown=[],missing=[],denied=[],conflicts=[],notes=[];
+    for(const item of items){
+      const names=aliases(item), n=normalize(item);
+      const signal=names.has('акустический сигнал окончания приготовления');
+      let matches=keys.filter(k=>names.has(normalize(baseKey(k)))&&(signal||!ovenSection(k)));
+      const preferred=matches.filter(hobSection);
+      if(preferred.length)matches=preferred;
+      else if(cooker&&!signal&&!groups.some(g=>g.includes(n)))matches=matches.filter(k=>!rec.sections?.[k]||hobSection(k));
+      const isCount=k=>/^(?:количество зон приготовления с функцией|таймер окончания приготовления|таймер поминутный)$/.test(normalize(baseKey(k)))||/^(?:количество зон приготовления с функцией)/.test(normalize(baseKey(k)));
+      const isSteps=k=>/ограничени[ея] мощности.*пошагов/.test(normalize(baseKey(k)));
+      const positive=matches.filter(k=>isYes(val(k))||(isCount(k)&&num1(val(k))>0)||(isSteps(k)&&nums(val(k)).some(x=>x>0)));
+      const negative=matches.filter(k=>!(signal&&ovenSection(k))&&(isNo(val(k))||(isCount(k)&&num1(val(k))===0)));
+      const listFields=keys.filter(k=>{
+        const f=baseKey(k);
+        return /^(?:функции|опции|режимы)(?: индукционной| электрической)? варочной (?:панели|поверхности)$/.test(f)||
+          (hobOnly&&!ovenSection(k)&&/^(?:функции|опции|программы|режимы|другие опции|дополнительные функции)$/.test(f));
+      });
+      const inLists=listFields.flatMap(k=>splitFeatures(val(k)).filter(v=>names.has(normalize(v))).map(v=>({k,v})));
+      // Для неизвестных особенностей — только точное совпадение в названной
+      // характеристике или тематическом списке; случайные числа/«Да» не доказательство.
+      if(positive.length||negative.length||inLists.length){
+        [...positive,...negative,...inLists.map(x=>x.k)].forEach(k=>fields.add(k));
+        if(negative.length&&(positive.length||inLists.length))conflicts.push(item);
+        else if(negative.length)denied.push(item);
+        const desc=[...positive,...negative].map(k=>clean(k.split(' — ')[0])+' — '+val(k)).concat(inLists.map(x=>x.v));
+        shown.push(desc.join(', '));
+        if(signal&&positive.length&&positive.every(ovenSection))notes.push('Акустический сигнал указан в разделе духовки');
+      }else missing.push(item);
+    }
+    if(!fields.size)return null;
+    const message=[
+      'Подтверждено '+(items.length-missing.length-denied.length-conflicts.length)+' из '+items.length,
+      denied.length?'Указано отсутствие: '+denied.join(', '):'',
+      conflicts.length?'Противоречивые данные: '+conflicts.join(', '):'',
+      missing.length?'Не найдено: '+missing.join(', '):'',
+      ...notes
+    ].filter(Boolean).join('. ');
+    const status=denied.length?'diff':missing.length||conflicts.length?'partial':'ok';
+    // Не скрываем явное противоречие объединением двух источников.
+    return row([...fields],shown.join('; '),{...result(status,message),...(conflicts.length||denied.length?{}:{unverified:missing})});
+  }
+
   const scope=k=>normName(k+' '+(rec.sections?.[k]||''));
   const secondaryOven=k=>/втор(?:ая|ой|ую)|2[- ]?я|2[- ]?й|дополнительн.*духов|треть.*духов/.test(scope(k));
   const mainOven=k=>/основн.*духов|главн.*духов|1[- ]?я духов|первая духов/.test(scope(k));
@@ -1953,4 +2033,4 @@ init();
    const watch=new MutationObserver(()=>{if(check())watch.disconnect()});
    watch.observe(document.body||document.documentElement,{childList:true,subtree:!document.body});
  }
-})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.2", "file": "smeg-spec-cheker.user.js"});
+})({"brand": "SMEG", "id": "sg", "accent": "#b72232", "ink": "#2a1f1d", "light": false, "legacy": false, "version": "1.4.3", "file": "smeg-spec-cheker.user.js"});
