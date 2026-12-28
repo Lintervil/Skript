@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         Philips-TV: сверка характеристик PRO
 // @namespace    philips-tv.spec-checker
-// @version      4.2.2
+// @version      4.3.0
+// @updateURL    https://lintervil.github.io/price-tools/scripts/Philips-cpec-checker.user.js
+// @downloadURL  https://lintervil.github.io/price-tools/scripts/Philips-cpec-checker.user.js
 // @description  Сверка телевизоров Philips, Samsung, LG и TCL: Next.js Flight, логика наличия, второй официальный источник, компактная подсветка, CSV/JSON, диагностика. Навигация по моделям и характеристикам, сворачивание отчёта.
 // @author       internal
 // @match        https://philips-tv.ru/*
@@ -43,7 +45,7 @@
        01. НАСТРОЙКИ
     ========================================================= */
 
-    const VERSION = '4.2.2';
+    const VERSION = '4.3.0';
 
     const bxAdmin = location.pathname === '/bitrix/admin/iblock_element_edit.php' &&
         new URLSearchParams(location.search).get('IBLOCK_ID') === '1110';
@@ -433,7 +435,8 @@
             if (codes.length && codes.includes(codes[0] + ' PRO')) return codes[0] + ' PRO';
         }
         for (const candidate of candidates) {
-            const m = String(candidate || '').match(MODEL_RE[brand]);
+            const source = brand === 'philips' ? String(candidate || '').replace(/\b(\d{2,3})[\s-]+(?=(?:PUS|PQS|PML|OLED|PHD|PUT|PMS|MLED|HFL|THE|PFS|PFT|PFL|PHS|PHT)\s*\d)/gi,'$1').replace(/((?:PUS|OLED|MLED|PML|PQS|PHD|PUT|PMS|HFL|THE|PFS|PFT|PFL|PHS|PHT))[\s-]+(?=\d)/gi,'$1') : String(candidate || '');
+            const m = source.match(MODEL_RE[brand]);
             if (m) return normalizeModel(brand, m[1]);
         }
         return '';
@@ -450,11 +453,34 @@
     let bxUndo = [];
     const bxTitle = () => document.querySelector('input#NAME[name="NAME"]');
     const bxModel = () => document.querySelector('#tr_PROPERTY_41452 input[type=text]')?.value || '';
-    const bxIdentity = () => JSON.stringify([location.href,bxTitle()?.value,bxModel()]);
+    const bxId = () => {
+        const id = new URLSearchParams(location.search).get('ID');
+        const rows = [...document.querySelectorAll('#edit1_edit_table tr')].filter(tr=>tr.cells.length===2 && /^ID:?$/i.test(clean(tr.cells[0].textContent)));
+        if (!/^\d+$/.test(id||'') || rows.some(tr=>clean(tr.cells[1].textContent)!==id)) return '';
+        return id;
+    };
+    const bxIdentity = () => JSON.stringify([location.origin,bxId(),bxTitle()?.value,bxModel()]);
+    const BX_QUEUE = 'pt430_repair_queue', BX_MARKS = 'pt430_repair_marks';
+    const bxQueue = () => { const q = GM_getValue(BX_QUEUE,[]); return Array.isArray(q) ? q : []; };
+    const bxHref = id => '/bitrix/admin/iblock_element_edit.php?IBLOCK_ID=1110&type=philips_catalog&lang=ru&ID='+encodeURIComponent(id)+'&find_section_section=-1&WF=Y';
+    const bxMarkKey = (row,product) => JSON.stringify([product.adminId,product.brand,product.model,row.local.bx.id,row.off,row.offOriginalName,row.status==='ambiguous']);
+    const bxMarks = () => GM_getValue(BX_MARKS,{}) || {};
+    function bxMarked(row,product) { return Boolean(row.local?.bx && bxMarks()[bxMarkKey(row,product)]?.value===bxState(row.local.bx)); }
+    function bxRemember(products) {
+        const valid=products.filter(p=>/^\d+$/.test(p.adminId||'') && p.brand && p.model && p.official?.ok && isOfficialUrl(p.official.url,p.brand));
+        if (!valid.length) return;
+        // Только текущая сверка; никаких персональных списков в исходном коде.
+        GM_setValue(BX_QUEUE,valid.map(p=>({id:p.adminId,title:p.title,brand:p.brand,model:p.model,official:p.official,time:Date.now()})));
+    }
+    function bxCached(product) {
+        const brand=detectBrand(product.specs,product.title,''), model=extractModel(brand,product.specs,product.title,'');
+        return bxQueue().find(p=>p.id===product.adminId && p.brand===brand && compareModelIdentity(p.model,model,brand) &&
+            p.official?.ok && p.official.brand===brand && compareModelIdentity(p.official.model,model,brand) && isOfficialUrl(p.official.url,brand) && Date.now()-p.time<CONFIG.cacheTTL);
+    }
     const bxLabel = s => clean(s).replace(/\s*\[\d+\]$/,'').trim();
-    const bxState = f => f.text ? f.inputs[0].value :
+    const bxState = f => f.manual ? JSON.stringify(f.inputs.map(e=>e.value)) : f.text ? f.inputs[0].value :
         f.options.map(o=>o.el[o.prop] ? '1':'0').join('');
-    const bxValue = (f,state) => f.text ? state :
+    const bxValue = (f,state) => f.manual ? JSON.parse(state).map(clean).filter(Boolean).join('; ') : f.text ? state :
         f.options.filter((o,i)=>state[i]==='1' && o.el.value).map(o=>o.label).join('; ');
 
     function bxRead() {
@@ -466,36 +492,38 @@
             throw Error('Модель в названии не совпадает с полем «Модель». Проверьте карточку.');
         const specs = [];
         let group = '';
-        if (!title) throw Error('Откройте форму редактирования товара и вкладку характеристик');
+        if (!title || !bxId()) throw Error('Откройте существующий товар и вкладку характеристик. ID карточки должен совпадать с формой.');
+        if (!model || !prop) throw Error('Не удалось подтвердить модель по названию и полю «Модель».');
         for (const tr of document.querySelectorAll('tr[id^="tr_PROPERTY_"]')) {
             const id = tr.id.match(/^tr_PROPERTY_(\d+)$/)?.[1];
             if (!id || tr.cells.length !== 2) continue;
-            const name = clean(tr.cells[0].textContent).replace(/:$/,'').trim();
+            const name = bxLabel(tr.cells[0].textContent).replace(/:$/,'').trim();
             if (id === '41471' || (group && /^(41478|41496|41501|41598|41709|41510|41525|41530|41538)$/.test(id))) {
                 group = name;
                 continue;
             }
-            if (!group || !name || SKIP.test(name) || /^(41452|41463|41451)$/.test(id)) continue;
-            const inputs = [...tr.cells[1].querySelectorAll('input,select')].filter(e=>
+            if (!name || (!group && !identifyField(name)) || SKIP.test(name) || /^(41452|41463|41451)$/.test(id)) continue;
+            const inputs = [...tr.cells[1].querySelectorAll('input,select,textarea')].filter(e=>
                 e.name.startsWith('PROP['+id+']') && e.type!=='hidden');
             const type = inputs[0]?.type;
-            if (!['text','select-one','select-multiple','radio','checkbox'].includes(type) ||
-                inputs.some(e=>e.type!==type) || (inputs.length>1 && !['radio','checkbox'].includes(type))) continue;
-            const f = {tr,inputs,id,text:type==='text',multi:['checkbox','select-multiple'].includes(type)};
+            if (!['text','textarea','select-one','select-multiple','radio','checkbox'].includes(type) || inputs.some(e=>e.type!==type)) continue;
+            const manual=type==='textarea' || (inputs.length>1 && type==='text');
+            if (inputs.length>1 && !manual && !['radio','checkbox'].includes(type)) continue;
+            const f = {tr,inputs,id,manual,text:type==='text' && !manual,multi:['checkbox','select-multiple'].includes(type)};
             const select = type.startsWith('select');
             const nodes = select ? [...inputs[0].options] : inputs;
-            if (!f.text) f.options = nodes.map(el=>({
+            if (!f.text && !f.manual) f.options = nodes.map(el=>({
                 el,prop:select?'selected':'checked',
                 label:bxLabel(select ? el.text : [...el.labels].map(l=>l.textContent).join(' ')) ||
                     (type==='checkbox' && inputs.length===1 ? 'Есть' : '')
             }));
             f.before = bxState(f);
             f.signature = bxSignature(f);
-            specs.push({name,group,value:bxValue(f,f.before),bx:f});
+            specs.push({name,group:group||'Характеристики',value:bxValue(f,f.before),bx:f});
         }
         if (!specs.length) throw Error('Свойства Битрикса не найдены. Проверьте вкладку характеристик.');
         if (bxModel()) specs.push({name:'Модель',group:'Товар',value:bxModel()});
-        return {title,href:location.href,specs,identity:bxIdentity()};
+        return {title,href:location.href,specs,identity:bxIdentity(),adminId:bxId()};
     }
     function bxSignature(f) {
         return JSON.stringify([f.tr.id,f.tr.cells[0].textContent,f.inputs.map(e=>[e.name,e.type]),
@@ -509,10 +537,10 @@
     function bxText(row) {
         const s = clean(row.off), n = keyNorm(row.name);
         const num = v => String(Number(v.toFixed(5)));
-        if (/^разрешение экрана$/.test(n)) return parseResolution(s)?.join(' x ');
+        if (/^разрешение экрана$/.test(n)) return parseResolution(s)?.join(' х ');
         if (/^контрастность$/.test(n) && /^\d{1,3}(?:[ ,]\d{3})+:1$|^\d+:1$/.test(s)) return s.replace(/[ ,]/g,'');
         if (/^габариты.*,\s*см$/.test(n) && /^[\d.,\sхx×]+(?:mm|мм|см|cm)$/i.test(s))
-            return dimensions(s)?.map(x=>num(x/10)).join(' x ');
+            return dimensions(s)?.map(x=>num(x/10)).join(' х ');
         if (/^(ширина|высота|глубина), см$/.test(n) && /^\d+([.,]\d+)?\s*(mm|мм|см|cm)$/i.test(s))
             return num(numericValue(s,'length')/10);
         if (/^вес.*,\s*кг$/.test(n) && /^\d+([.,]\d+)?\s*(kg|кг)$/i.test(s)) return s.replace(/[^\d.,]/g,'').replace(',','.');
@@ -522,9 +550,12 @@
     }
     function bxProposal(row,official) {
         const f = row.local?.bx;
-        if (!f || !row.off || row.secondaryUrl || ['ok','ambiguous'].includes(row.status) || row.duplicateLocals?.length || !bxWritable(f)) return;
+        if (!f || f.manual || !row.off || row.secondaryUrl || ['ok','ambiguous'].includes(row.status) || row.duplicateLocals?.length || !bxWritable(f)) return;
         const matches = findMatchingFields(row.local,official.fields);
-        if (matches.length!==1 || matches[0].value!==row.off) return;
+        if (matches.length!==1 || matches[0].value!==row.off || official.regionConfirmed===false) return;
+        if (!identifyField(row.name) || matches[0].id!==identifyField(row.name).id) return;
+        if (/^(?:n\/?a|not applicable|не применимо|не указано|—|-)$/i.test(clean(row.off))) return;
+        if (/^[<>≤≥]|(?:less than|up to|до |менее |не более )/i.test(clean(row.off))) return;
         if (f.text) {
             const s = bxText(row);
             return s && s!==f.before && (f.inputs[0].maxLength<0 || s.length<=f.inputs[0].maxLength) ? s : undefined;
@@ -543,7 +574,7 @@
                     return parseInt(o.label,10)===parseInt(token,10);
                 return false;
             });
-            if (f.multi && !hits.length && f.options.length>1) continue;
+            if (f.multi && !hits.length && f.options.length>1) return;
             if (hits.length!==1) return;
             state[f.options.indexOf(hits[0])]='1';
         }
@@ -557,8 +588,39 @@
         for (const r of product.rows) {
             if (!r.local?.bx) continue;
             if (!r.ours && r.off && r.status!=='ambiguous') r.status='unknown';
+            if (identifyField(r.name)?.id==='off_power' && /^(?:n\/?a|not applicable|не применимо|не указано)$/i.test(clean(r.off))) {
+                r.status=r.ours?'unknown':'ok';
+                r.notes.push('Производитель не указывает значение off mode. Не подставляйте мощность сетевого ожидания или ноль; поле оставляют пустым.');
+            }
             r.bxNext = bxProposal(r,product.official);
         }
+    }
+    function bxRefresh() {
+        const product=lastResult?.products[0];
+        if (!product || activeJob || product.identity!==bxIdentity()) return toast('Карточка изменилась. Запустите сверку.');
+        const pos=$('content').scrollTop;
+        try { Object.assign(product,bxRead()); bxBuild(product); bxPaint(product.rows); render(); updateFinalStatus(); $('content').scrollTop=pos; }
+        catch(e) { toast(e.message); }
+    }
+    function bxCopyValue(row) {
+        if (row.bxNext!=null) return bxValue(row.local.bx,row.bxNext);
+        return row.off ? bxDisplay(row.off) : '';
+    }
+    function bxCopy(row) {
+        const product=lastResult?.products[0];
+        if (!product || product.identity!==bxIdentity() || !row.local?.bx || !bxWritable(row.local.bx))
+            return toast('Карточка изменилась. Перепроверьте.');
+        copyText(bxCopyValue(row)); toast('Скопировано');
+    }
+    function bxJump(row) {
+        const product=lastResult?.products[0], f=row.local?.bx;
+        if (!f || !product || product.identity!==bxIdentity() || !bxWritable(f))
+            return toast('Поле или карточка изменились. Перепроверьте.');
+        if (!f.tr.getClientRects().length) return toast('Откройте вкладку характеристик, затем нажмите якорь.');
+        closeDetails(); $('panel').classList.remove('open');
+        f.tr.scrollIntoView({block:'center',behavior:'instant'});
+        f.tr.animate?.([{outline:'3px solid #19d8cd',backgroundColor:'#d5f9f6'},{outline:'3px solid transparent'}],2000);
+        f.inputs.find(el=>el.getClientRects().length)?.focus({preventScroll:true});
     }
     function bxClear() {
         document.querySelectorAll('[data-pt-bx-mark]').forEach(e=>e.remove());
@@ -571,17 +633,32 @@
         for (const row of rows) {
             const f = row.local?.bx;
             if (!f || (!row.off && !row.ours)) continue;
-            const b = document.createElement('button');
-            b.type='button';
-            b.dataset.ptBxMark=f.id;
-            const state = STATUS[row.status];
-            b.style.cssText='display:block;margin:6px 0;padding:5px 9px;border:1px solid #cad6df;border-left:4px solid '+state.color+
-                ';border-radius:5px;background:#f4f9fc;color:#163548;font:12px/1.45 Arial;text-align:left;cursor:pointer;max-width:480px;overflow-wrap:anywhere';
-            b.textContent=state.icon+' '+state.title+(row.off?' · Оф. сайт — '+bxDisplay(row.off):'');
-            if (row.off) b.title = row.off;
-            b.onclick=event=>{event.stopPropagation();bxPreview([row],true)};
-            f.tr.cells[1].appendChild(b);
+            const box=document.createElement('div');
+            box.dataset.ptBxMark=f.id;
+            const state=STATUS[row.status], product=lastResult?.products[0];
+            box.style.cssText='display:block;margin:6px 0;padding:8px 10px;border:1px solid #cad6df;border-left:4px solid '+state.color+';border-radius:6px;background:#f4f9fc;color:#163548;font:12px/1.45 Arial;max-width:580px;overflow-wrap:anywhere';
+            const line=(text)=>{const e=document.createElement('div');e.textContent=text;box.append(e);return e;};
+            const button=(label,fn)=>{const e=document.createElement('button');e.type='button';e.textContent=label;e.style.cssText='margin:5px 5px 0 0;padding:4px 8px;border:1px solid #83aeb9;border-radius:4px;background:#e3f4f6;color:#16404d;cursor:pointer';e.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();fn()});box.append(e);};
+            line(state.icon+' '+state.title);
+            line('У нас: '+(row.ours||'(пусто)'));
+            if(identifyField(row.name)?.id==='off_power' && /^(?:n\/?a|not applicable|не применимо|не указано)$/i.test(clean(row.off))) line('N/A: оставить поле пустым, не подставлять 0 Вт.');
+            if(row.off) {
+                line((row.bxNext!=null?'Рекомендуемое значение: ':'Официальный источник (проверьте): ')+bxCopyValue(row));
+                button(row.bxNext!=null?'Копировать значение':'Копировать источник',()=>bxCopy(row));
+            }
+            if(product && row.status!=='ok'){
+                button(bxMarked(row,product)?'✓ Отмечено · снять':'Отметить проверенным',()=>bxToggleMark(row));
+            }
+            f.tr.cells[1].appendChild(box);
         }
+    }
+    function bxToggleMark(row) {
+        const product=lastResult?.products[0], f=row.local?.bx;
+        if (!product || !f || product.identity!==bxIdentity() || !bxWritable(f)) return toast('Проверьте текущую карточку.');
+        if (bxState(f)!==f.before) { bxRefresh(); return toast('Значения обновлены. Проверьте результат и отметьте повторно.'); }
+        const marks=bxMarks(), key=bxMarkKey(row,product);
+        if (marks[key]) delete marks[key]; else marks[key]={time:Date.now(),value:bxState(f)};
+        GM_setValue(BX_MARKS,marks); bxPaint(product.rows); render();
     }
     function bxWrite(f,state) {
         const prev=bxState(f);
@@ -624,7 +701,7 @@
         if (activeJob || !rows.length) return;
         const row=rows[0], f=row.local.bx;
         const changes=rows.map(r=>({f:r.local.bx,before:r.local.bx.before,after:r.bxNext}));
-        const edit=single && bxWritable(f);
+        const edit=single && !f.manual && bxWritable(f);
         const hint=edit && f.multi?'Для нескольких вариантов удерживайте Ctrl или ⌘. ':'';
         const stale = lastResult?.products[0]?.identity!==bxIdentity() || changes.some(c=>bxState(c.f)!==c.before);
         if (stale) return toast('В форме есть новые данные. Нажмите «Перепроверить».');
@@ -661,6 +738,10 @@
         const boxes=[...shadow.querySelectorAll('[data-bx-pick]')];
         const picked=()=>boxes.filter(b=>b.checked).map(b=>DETAILS_ROWS[+b.dataset.bxPick]);
         shadow.querySelectorAll('[data-bx-edit]').forEach(b=>b.onclick=()=>bxPreview([DETAILS_ROWS[+b.dataset.bxEdit]],true));
+        shadow.querySelectorAll('[data-bx-copy]').forEach(b=>b.onclick=()=>bxCopy(DETAILS_ROWS[+b.dataset.bxCopy]));
+        shadow.querySelectorAll('[data-bx-jump]').forEach(b=>b.onclick=()=>bxJump(DETAILS_ROWS[+b.dataset.bxJump]));
+        shadow.querySelectorAll('[data-bx-mark]').forEach(b=>b.onchange=()=>bxToggleMark(DETAILS_ROWS[+b.dataset.bxMark]));
+        if($('bxRefresh')) $('bxRefresh').onclick=bxRefresh;
         if (!$('bxAll')) return;
         const update=()=>{
             const n=picked().length;
@@ -1179,7 +1260,9 @@
             'standby power consumption',
             'консумация в режим на готовност'
         ]],
+        ['off_power', 'Энергопотребление в выключенном состоянии', 'power', ['off mode power demand','power consumption in off mode','off mode power consumption','потребляемая мощность в выключенном состоянии']],
         ['network_standby', 'Потребление в сетевом режиме ожидания', 'power', [
+            'энергопотребление в сетевом режиме ожидания', 'networked standby mode power demand',
             'power consumption in networked standby',
             'networked standby power consumption'
         ]],
@@ -1464,6 +1547,8 @@
         }
         const n = keyNorm(name);
         if (FIELD_MAP.has(n)) return FIELD_MAP.get(n);
+        if (/^энергопотребление в выключенном состоянии(, вт)?$/.test(n)) return FIELD_BY_ID.get('off_power');
+        if (/^(?:энергопотребление|потребление) в сетевом режиме ожидания(, вт)?$/.test(n)) return FIELD_BY_ID.get('network_standby');
         if (/^энергопотребление в режиме ожидания(, вт)?$/.test(n)) return FIELD_BY_ID.get('standby_power');
         const bare = n.replace(/,\s*(?:гц|кг|мм|см|вт|гб|дб|шт\.?)$/, '');
         if (FIELD_MAP.has(bare)) return FIELD_MAP.get(bare);
@@ -4367,7 +4452,7 @@
             const a = card.querySelector('a.item-compare__title');
             if (!id || !a || cards.has(id)) continue;
             const title = textOf(a) || textOf(card.querySelector('.item-compare__model'));
-            if (title) cards.set(id,{title,href:a.href,specs:[]});
+            if (title) cards.set(id,{title,href:a.href,adminId:/^\d+$/.test(id)?id:'',specs:[]});
         }
         const groups = [...root.querySelectorAll('.compare__body .subslider-compare__wrapper')].map(wrapper=>{
             const slides = [...wrapper.children].filter(el=>el.matches('.subslide-compare:not(.swiper-slide-duplicate)'));
@@ -5262,7 +5347,9 @@
             .bxBar input,.bxPick input {width:17px;height:17px;accent-color:#18dac6;cursor:pointer}
             #bxEditor {display:block;width:100%;margin:8px 0;background:#061720;color:white;padding:10px;border:1px solid #4898aa;border-radius:6px}
             .bxPick {margin-top:7px;color:#6ce4d1;font-size:12px;overflow-wrap:anywhere}
-            [data-bx-edit] {margin-top:6px}
+            [data-bx-edit],[data-bx-jump],[data-bx-copy] {margin-top:6px}
+            .bxRecommend {border-left:3px solid #18dac6;padding:5px 7px;margin-top:6px;color:#6ce4d1;background:#103541;border-radius:4px}
+            .bxBar a[aria-current=page] {border-color:#18dac6;color:#6ce4d1}
         </style>
 
         <button id="toggle">
@@ -5488,6 +5575,7 @@
 
     function filteredRows(rows) {
         if (bxAdmin && currentFilter==='transfer') return rows.filter(r=>r.bxNext!=null);
+        if (bxAdmin && currentFilter==='pending') return rows.filter(r=>r.local?.bx && r.status!=='ok' && !bxMarked(r,lastResult.products[0]));
         if (currentFilter === 'all') return rows;
         if (currentFilter === 'issues') return rows.filter(r => r.status !== 'ok');
         return rows.filter(r => r.status === currentFilter);
@@ -5496,11 +5584,18 @@
     const DETAILS_ROWS = [];
 
     function bxBar() {
-        return '<div class="bxBar"><b>Битрикс</b><button class="btn small" data-filter="transfer">К переносу</button><label><input id="bxAll" type="checkbox">Все доступные по фильтру</label>'+
+        const product=lastResult.products[0], issues=product.rows.filter(r=>r.local?.bx && r.status!=='ok'), done=issues.filter(r=>bxMarked(r,product)).length;
+        return '<div class="bxBar"><b>Исправление характеристик · '+done+' из '+issues.length+' проверено</b><button class="btn small" data-filter="pending">Не отмеченные</button><button class="btn small" id="bxRefresh">Обновить значения формы</button><button class="btn small" data-filter="transfer">К переносу</button><label><input id="bxAll" type="checkbox">Все доступные по фильтру</label>'+
             '<button class="btn primary" id="bxBatch">Проверить выбранные</button><button class="btn" id="bxUndo" '+(bxUndo.length?'':'disabled')+'>Отменить перенос</button>'+
             '<span>Сохранение вручную в Битриксе</span></div>';
     }
 
+    function bxQueueHtml() {
+        const queue=bxQueue(), id=bxId();
+        if(!queue.length) return '';
+        return '<div class="bxBar"><b>Товары последней сверки</b>'+queue.map((p,i)=>
+            '<a class="btn small" '+(p.id===id?'aria-current="page"':'')+' href="'+esc(bxHref(p.id))+'" target="_blank" rel="noopener">'+esc((i+1)+'. '+p.model)+'</a>').join('')+'</div>';
+    }
     function renderTable(rows) {
         const list = filteredRows(rows);
         if (!list.length) {
@@ -5516,11 +5611,16 @@
             const metaLine = [groups.join(' · '), row.code].filter(Boolean).join(' · ');
 
             const pick = bxAdmin && row.bxNext!=null ? '<br><label class="bxPick"><input type="checkbox" data-bx-pick="'+index+'">Внести '+esc(bxValue(row.local.bx,row.bxNext))+'</label>' : '';
-            const edit = bxAdmin && row.local?.bx ? '<br><button class="btn small" data-bx-edit="'+index+'">'+(pick?'Внести…':'Править…')+'</button>' : '';
+            const product=bxAdmin?lastResult.products[0]:null;
+            const edit = bxAdmin && row.local?.bx ? (!row.local.bx.manual ? '<br><button type="button" class="btn small" data-bx-edit="'+index+'">'+(pick?'Внести…':'Править…')+'</button>' : '')+
+                (row.off?'<br><button type="button" class="btn small" data-bx-copy="'+index+'">'+(row.bxNext!=null?'Копировать значение':'Копировать источник')+'</button>':'')+
+                (row.status!=='ok'?'<br><label class="bxPick"><input type="checkbox" data-bx-mark="'+index+'" '+(bxMarked(row,product)?'checked':'')+'>Проверено</label>':'') : '';
+            const anchor=bxAdmin && row.local?.bx?'<br><button type="button" class="btn small" data-bx-jump="'+index+'">↗ К полю</button>':'';
+            const recommendation=bxAdmin && row.bxNext!=null?'<div class="bxRecommend">Внести: '+esc(bxCopyValue(row))+'</div>':'';
             return `<tr>` +
-                `<td class="field">${esc(row.name)}${metaLine ? `<div class="original">${esc(metaLine)}</div>` : ''}</td>` +
+                `<td class="field">${esc(row.name)}${metaLine ? `<div class="original">${esc(metaLine)}</div>` : ''}${anchor}</td>` +
                 `<td>${row.items?.length ? renderCompactItems(row) : esc(row.ours || '—')}${pick}</td>` +
-                `<td>${renderOfficialValue(row)}${row.offOriginalName && keyNorm(row.offOriginalName) !== keyNorm(row.name) ? `<div class="original">${esc(row.offOriginalName)}</div>` : ''}</td>` +
+                `<td>${renderOfficialValue(row)}${recommendation}${row.offOriginalName && keyNorm(row.offOriginalName) !== keyNorm(row.name) ? `<div class="original">${esc(row.offOriginalName)}</div>` : ''}</td>` +
                 `<td><button class="status" style="color:${state.color}" data-details="${index}">${state.icon} ${esc(state.title)}</button>${edit}</td>` +
                 `</tr>`;
         }).join('');
@@ -5611,6 +5711,7 @@
         return `
             <div class="card" data-ptn-model="${esc(product.title||product.model)}">
                 <div class="card-title">${esc(product.title)}</div>
+                ${!bxAdmin && product.adminId && official.ok ? `<a class="btn small" href="${esc(bxHref(product.adminId))}" target="_blank" rel="noopener">↗ Исправить в админке</a>` : ''}
                 <div class="muted">
                     Бренд: <b>${esc(brandName)}</b>
                     · Модель: <b>${esc(product.model || '—')}</b>
@@ -5641,7 +5742,7 @@
 
         const nav = '';
         const hint = compareMode ? '<div class="muted" style="margin-bottom:10px">Сверены в том числе скрытые строки. Чтобы увидеть все отметки на сайте, отключите «Только отличия». Нажмите на ячейку для подробностей.</div>' : '';
-        const html = nav + hint + products.map((product,index)=>
+        const html = nav + hint + (bxAdmin?bxQueueHtml():'') + products.map((product,index)=>
             renderProduct(product,index)).join('');
 
         setContent(`
@@ -5752,6 +5853,17 @@
                 <div class="muted" style="text-align:center">${esc(message)}</div>
             </div>
         `);
+    }
+
+    function bxUseCached() {
+        if (!bxAdmin || activeJob) return;
+        try {
+            const product=bxRead(), cached=bxCached(product);
+            if(!cached) return toast('Нет свежей сверки для этой карточки. Нажмите «Запустить».');
+            product.brand=cached.brand;product.model=cached.model;product.official=cached.official;
+            bxBuild(product); lastResult={compareMode:false,products:[product]}; currentFilter='all';
+            $('panel').classList.add('open'); bxPaint(product.rows); render(); updateFinalStatus();
+        } catch(e) { toast(e.message); }
     }
 
     async function runNow() {
@@ -5879,6 +5991,7 @@
             }
 
             lastResult = { compareMode, products };
+            if (!bxAdmin && compareMode) bxRemember(products);
 
             for (const product of products) {
                 if (product.official?.ok) highlightRows(product.rows);
@@ -5976,8 +6089,9 @@
                     Телевизоры <b>Philips, Samsung, LG и TCL</b>.
                 </div>
                 <div class="success">Готов к проверке характеристик.</div>
+                ${bxAdmin?'<button class="btn primary" id="bxCached">Использовать последнюю сверку</button>'+bxQueueHtml():''}
                 <div class="muted">
-                    ${bxAdmin?'Редактор Битрикса. Нажмите «Запустить», чтобы сравнить текущие значения формы.':'Откройте карточку телевизора и нажмите «Запустить».'}
+                    ${bxAdmin?'Редактор Битрикса. Нажмите «Запустить», чтобы сравнить текущие значения формы. Якоря, значения и отметки находятся в отчёте и под полями. Сохранение только вручную.':'Откройте карточку телевизора и нажмите «Запустить».'}
                     Скрипт проверит соответствие ваших характеристик официальным данным,
                     включая логические подтверждения (например, «HDMI: Есть» при наличии портов)
                     и уточнение по второму официальному сайту Philips.
@@ -5991,6 +6105,14 @@
             </div>
         `);
 
+        if ($('bxCached')) $('bxCached').onclick=bxUseCached;
+        if(bxAdmin) {
+            let timer;
+            document.addEventListener('change',event=>{
+                if(!event.target.matches('input[name^="PROP["],select[name^="PROP["],textarea[name^="PROP["]') || !lastResult || activeJob) return;
+                clearTimeout(timer);timer=setTimeout(bxRefresh,200);
+            });
+        }
         try {
             GM_registerMenuCommand('Сверить характеристики телевизора', runNow);
             GM_registerMenuCommand('Очистить кэш сверки', () => {
@@ -6117,6 +6239,7 @@
      });
    }
    function collect(){
+     if(tv&&location.pathname==='/bitrix/admin/iblock_element_edit.php')return [];
      if(tv&&panel.ptnFields?.some(x=>x.length))return panel.ptnFields;
      if(ms&&panel.ptnProducts?.length)return panel.ptnProducts.map(p=>[...p.cellMap].map(([name,node])=>({name,node})));
      const result=[];let rows=all(document,rowSel);
